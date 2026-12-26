@@ -366,10 +366,46 @@ export const referenceRetrievalService = {
     }
   },
 
-  // Semantic search across references
+  // Semantic search across references (ChromaDB vector retrieval + keyword fallback)
   async searchReferences(query, topK = 3) {
+    try {
+      if (chromaClient) {
+        const collection = await chromaClient.getOrCreateCollection({
+          name: REFERENCE_COLLECTION_NAME,
+        });
+        const count = await collection.count();
+        if (count === 0) {
+          await this.initializeReferences();
+        }
+        const queryEmbedding = await embeddingService.getEmbedding(query);
+        const results = await collection.query({
+          queryEmbeddings: [queryEmbedding],
+          nResults: topK,
+        });
+
+        if (results?.documents?.[0]?.length > 0) {
+          return results.documents[0].map((doc, idx) => {
+            const meta = results.metadatas?.[0]?.[idx] || {};
+            return {
+              document_name: meta.document_name || 'Authoritative Privacy Reference',
+              document_type: meta.document_type || 'regulation',
+              section: meta.section || 'General',
+              subsection: meta.subsection || '',
+              page: meta.page || null,
+              jurisdiction: meta.jurisdiction || '',
+              authority: meta.authority || '',
+              topic: doc.split(':')[0] || meta.section || 'Compliance',
+              statutory_requirement: doc,
+              relevance: Math.round((1 - (results.distances?.[0]?.[idx] || 0.1)) * 100) / 100,
+            };
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn(`ChromaDB reference query unavailable (${err.message}); checking authoritative keyword matches.`);
+    }
+
     const queryLower = query.toLowerCase();
-    // Fast keyword lookup first
     const directMatches = AUTHORITATIVE_REFERENCES.filter((r) =>
       r.keywords.some((kw) => queryLower.includes(kw))
     );

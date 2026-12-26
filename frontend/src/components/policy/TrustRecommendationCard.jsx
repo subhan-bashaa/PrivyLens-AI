@@ -44,13 +44,13 @@ const TrustRecommendationCard = ({ policy }) => {
       <div className="absolute -bottom-10 -left-10 w-60 h-60 bg-secondary/5 rounded-full blur-2xl pointer-events-none" />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center relative z-10">
-        {/* Left Column: Overall Trust Score Gauge */}
+        {/* Left Column: Overall Risk Score Gauge */}
         <div className="lg:col-span-4 flex flex-col items-center justify-center p-4 rounded-xl bg-page-bg/60 border border-border/80 text-center">
           <span className="text-[11px] font-bold text-text-tertiary uppercase tracking-wider mb-2">
-            Overall Privacy Trust Score
+            Overall Privacy Risk Score
           </span>
 
-          <ScoreGauge score={policy.trustScore} maxScore={10} size="md" />
+          <ScoreGauge score={policy.trustScore} maxScore={10} size="md" label="Risk Score" />
 
           {/* Risk Level Badge */}
           <div className="mt-3 flex items-center gap-2">

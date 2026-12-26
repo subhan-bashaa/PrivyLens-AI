@@ -16,8 +16,16 @@ async function retryWithBackoff(fn, retries = 2, delay = 1000) {
     return await fn();
   } catch (error) {
     if (retries <= 0) throw error;
-    // Check if error is 429 (rate limit) or 5xx
     const status = error.status || error.response?.status;
+    const msg = String(error.message || '');
+    // Do not retry oversized payload / TPM-exceeded 429s on the same provider — fall back immediately
+    const isTokenLimitError =
+      status === 413 ||
+      /tokens per minute|request too large|TPM|rate_limit_exceeded/i.test(msg);
+    if (isTokenLimitError) {
+      logger.warn(`Token/TPM limit hit (${status || '429'}). Skipping retry to trigger fallback immediately.`);
+      throw error;
+    }
     if (status === 429 || (status >= 500 && status < 600)) {
       const waitTime = delay + Math.floor(Math.random() * 500); // Exponential backoff with jitter
       logger.warn(`API Rate limit or server error encountered (${status}). Backing off for ${waitTime}ms before retry...`);
@@ -28,17 +36,29 @@ async function retryWithBackoff(fn, retries = 2, delay = 1000) {
   }
 }
 
+const MAX_GROQ_PROMPT_CHARS = 10000;
+
+function boundPromptForGroq(systemPrompt, userPrompt) {
+  const maxUserChars = Math.max(2000, MAX_GROQ_PROMPT_CHARS - (systemPrompt?.length || 0));
+  if (userPrompt && userPrompt.length > maxUserChars) {
+    return userPrompt.substring(0, maxUserChars) + '\n[...truncated to fit model token limit...]';
+  }
+  return userPrompt;
+}
+
 export const aiService = {
   // Call Primary Groq (Llama)
   async callGroq(systemPrompt, userPrompt) {
     logger.info(`Sending inference to Primary LLM (Groq: ${env.groqModel})...`);
+    const boundedUserPrompt = boundPromptForGroq(systemPrompt, userPrompt);
     const completion = await groq.chat.completions.create({
       model: env.groqModel,
       messages: [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
+        { role: 'user', content: boundedUserPrompt },
       ],
       temperature: 0.1,
+      max_tokens: Math.min(env.groqMaxTokens || 850, 900),
       response_format: { type: 'json_object' },
     });
 
@@ -46,45 +66,61 @@ export const aiService = {
     return JSON.parse(content);
   },
 
-  // Call Fallback Google Gemini (Highest throughput: gemini-2.0-flash-lite)
+  // Call Fallback Google Gemini (with secondary model fallback on 503/404)
   async callGeminiFallback(systemPrompt, userPrompt) {
     logger.warn(`Triggering Fallback LLM (Google Gemini: ${env.geminiModel})...`);
     if (!env.geminiApiKey) {
       throw new Error('Gemini API key is not configured.');
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${env.geminiModel}:generateContent?key=${env.geminiApiKey}`;
+    const candidateModels = [...new Set([env.geminiModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean))];
+    let lastError = null;
 
-    const payload = {
-      contents: [
-        {
-          role: 'user',
-          parts: [
+    for (const model of candidateModels) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.geminiApiKey}`;
+        const payload = {
+          contents: [
             {
-              text: `${systemPrompt}\n\nIMPORTANT: Respond with pure JSON only matching the schema.\n\n${userPrompt}`,
+              role: 'user',
+              parts: [
+                {
+                  text: `${systemPrompt}\n\nIMPORTANT: Respond with pure JSON only matching the schema.\n\n${userPrompt}`,
+                },
+              ],
             },
           ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    };
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 2048,
+            responseMimeType: 'application/json',
+          },
+        };
 
-    const res = await axios.post(endpoint, payload, {
-      headers: { 'Content-Type': 'application/json' },
-      timeout: 25000,
-    });
+        const res = await axios.post(endpoint, payload, {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 25000,
+        });
 
-    const rawText = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      throw new Error('Empty response received from Gemini API.');
+        const rawText = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          throw new Error(`Empty response received from Gemini model ${model}.`);
+        }
+
+        const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        return JSON.parse(cleaned);
+      } catch (err) {
+        lastError = err;
+        const status = err.response?.status;
+        if (status === 503 || status === 404 || status === 429) {
+          logger.warn(`Gemini model ${model} failed (${status || err.message}), trying next fallback model...`);
+          continue;
+        }
+        throw err;
+      }
     }
 
-    // Clean any markdown formatting if present
-    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    return JSON.parse(cleaned);
+    throw lastError || new Error('All Gemini fallback models failed.');
   },
 
   // Resilient High-Load API Execution with Provider Fallback
@@ -107,8 +143,8 @@ export const aiService = {
 
   // Analyze Privacy Policy Document
   async analyzePolicyText(policyText, userRole = 'general') {
-    // Truncate to safe token boundary (~16,000 characters for high speed extraction)
-    const truncatedText = policyText.length > 20000 ? policyText.substring(0, 20000) + '\n[...content truncated...]' : policyText;
+    // Truncate to safe token boundary (~12,000 characters to stay within Groq TPM limits)
+    const truncatedText = policyText.length > 12000 ? policyText.substring(0, 12000) + '\n[...content truncated...]' : policyText;
 
     const systemPrompt = `You are PrivyLens AI, an enterprise-grade privacy policy analysis engine.
 Extract factual information strictly from the provided text.

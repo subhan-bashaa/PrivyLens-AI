@@ -54,7 +54,7 @@ const Header = ({ isCollapsed }) => {
               title: a.title,
               message: a.message,
               time: a.created_at ? new Date(a.created_at).toLocaleDateString() : 'Recently',
-              unread: !a.is_read,
+              unread: !a.is_read && !a.is_resolved,
             }))
           );
         }
@@ -65,14 +65,16 @@ const Header = ({ isCollapsed }) => {
 
     if (user) {
       fetchNotifications();
+      window.addEventListener('privylens:alerts-updated', fetchNotifications);
     } else {
       setNotifications([]);
     }
 
     return () => {
       isMounted = false;
+      window.removeEventListener('privylens:alerts-updated', fetchNotifications);
     };
-  }, [user]);
+  }, [user, location.pathname]);
 
   const profileRef = useRef(null);
   const notifRef = useRef(null);

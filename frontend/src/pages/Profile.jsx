@@ -33,15 +33,27 @@ const Profile = () => {
     fetchStats();
   }, []);
 
-  const handleUpdatePersona = (personaData) => {
-    updateUser({
+  const handleUpdatePersona = async (personaData) => {
+    await updateUser({
+      role: personaData.persona,
       persona: personaData.persona,
-      privacyFlags: personaData.privacyFlags,
+      privacyPreference: {
+        ...(user?.privacyPreference || {}),
+        privacyFlags: personaData.privacyFlags,
+      },
     });
   };
 
-  const handleUpdateProfile = (formData) => {
-    updateUser(formData);
+  const handleUpdateProfile = async (formData) => {
+    await updateUser({
+      name: formData.name,
+      privacyPreference: {
+        ...(user?.privacyPreference || {}),
+        organization: formData.organization,
+        location: formData.location,
+        bio: formData.bio,
+      },
+    });
   };
 
   const handleChangeAvatar = () => {
@@ -76,7 +88,8 @@ const Profile = () => {
 
       {/* 3. Privacy Persona & Sensitivity Customizer */}
       <PrivacyPersonaCard
-        initialPersona={user?.persona || 'balanced'}
+        initialPersona={user?.role || user?.persona || 'balanced'}
+        initialFlags={user?.privacyPreference?.privacyFlags}
         onSavePersona={handleUpdatePersona}
       />
 

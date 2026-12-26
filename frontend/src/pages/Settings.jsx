@@ -5,7 +5,6 @@ import {
   SettingsTabs,
   GeneralSettingsTab,
   NotificationSettingsTab,
-  ApiKeysSettingsTab,
   DangerZoneSettingsTab,
 } from '../components/settings';
 
@@ -40,7 +39,7 @@ const Settings = () => {
               </span>
             </div>
             <p className="text-xs text-text-secondary mt-0.5">
-              Configure app appearance, alert dispatch thresholds, developer API keys, and data sovereignty
+              Configure app appearance, alert dispatch preferences, and data sovereignty
             </p>
           </div>
         </div>
@@ -53,7 +52,6 @@ const Settings = () => {
       <div className="pt-2">
         {activeTab === 'general' && <GeneralSettingsTab />}
         {activeTab === 'notifications' && <NotificationSettingsTab />}
-        {activeTab === 'api' && <ApiKeysSettingsTab />}
         {activeTab === 'danger' && <DangerZoneSettingsTab />}
       </div>
     </div>

@@ -9,7 +9,9 @@ router.use(requireAuth);
 
 router.get('/', alertController.list);
 router.patch('/read-all', alertController.markAllRead);
+router.delete('/resolved', alertController.clearResolved);
 router.patch('/:id/read', alertController.markRead);
+router.patch('/:id/resolve', alertController.markResolved);
 router.delete('/:id', alertController.delete);
 
 export default router;

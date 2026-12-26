@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, FileX, RotateCcw, Sparkles, Loader2 } from 'lucide-react';
-import { getReports, generateReport } from '../services/api';
+import { getReports, deleteReport } from '../services/api';
 import { generateReportFileContent } from '../utils/reportTemplates';
 import {
   ReportsHeader,
@@ -25,25 +25,51 @@ const Reports = () => {
         const res = await getReports();
         const raw = res?.data?.reports || [];
         if (raw.length > 0) {
-          const formatted = raw.map((r) => ({
-            id: r.id,
-            reportId: r.id,
-            title: r.title,
-            serviceName: r.policy_title || 'Audited Entity',
-            serviceId: r.policy_id || 'entity',
-            serviceIcon: '📄',
-            format: (r.format || 'pdf').toUpperCase(),
-            type: r.report_type || 'comprehensive',
-            reportType: r.report_type || 'comprehensive',
-            generatedAt: r.created_at || new Date().toISOString(),
-            generatedDate: r.created_at ? new Date(r.created_at).toLocaleDateString() : 'Recent',
-            fileSize: r.file_size || '120 KB',
-            summary: r.summary || 'Statutory privacy audit report.',
-            keyFindings: r.key_findings || ['DPDP Act compliance status', 'Tracking & telemetry audit'],
-            trustScore: r.trust_score || 7.0,
-            riskLevel: (r.trust_score || 7.0) >= 7.5 ? 'Low' : (r.trust_score || 7.0) >= 5.0 ? 'Medium' : 'High',
-            downloadUrl: r.file_url || '#',
-          }));
+          const formatted = raw.map((r) => {
+            const score = r.overall_score !== null && r.overall_score !== undefined ? parseFloat(r.overall_score) : 0;
+            const redFlags = (Array.isArray(r.red_flags) ? r.red_flags : [])
+              .map((rf) => (typeof rf === 'string' ? rf : rf?.text || rf?.title || ''))
+              .filter(Boolean);
+            const recommendations = (Array.isArray(r.recommendations) ? r.recommendations : [])
+              .map((rec) => (typeof rec === 'string' ? rec : rec?.text || ''))
+              .filter(Boolean);
+            const evidence = Array.isArray(r.evidence_records) ? r.evidence_records : [];
+
+            return {
+              id: r.id,
+              reportId: r.id,
+              title: `${r.policy_title || 'Policy'} — Privacy Audit Report`,
+              serviceName: r.policy_title || 'Audited Policy',
+              serviceId: r.policy_id,
+              serviceIcon: '📄',
+              format: 'JSON',
+              type: 'executive',
+              reportType: 'executive',
+              generatedAt: r.created_at || new Date().toISOString(),
+              generatedDate: r.created_at ? new Date(r.created_at).toLocaleDateString() : 'Recent',
+              fileSize: `${Math.max(10, Math.round(JSON.stringify(r).length / 1024))} KB`,
+              summary: r.summary || 'No executive summary recorded.',
+              pillars: {
+                dataCollection: r.data_collection,
+                dataSharing: r.data_sharing,
+                tracking: r.tracking,
+                retention: r.retention,
+                userRights: r.user_rights,
+                security: r.security,
+              },
+              evidence,
+              recommendations,
+              keyFindings: redFlags,
+              complianceBadges: [
+                `Version v${r.version_number || 1}.0`,
+                `Risk: ${r.risk_level || 'Moderate'}`,
+                `${evidence.length} Evidence Quotes`,
+              ],
+              trustScore: score,
+              riskLevel: r.risk_level || 'Moderate',
+              downloadUrl: r.report_url || '#',
+            };
+          });
           setReports(formatted);
         } else {
           setReports([]);
@@ -145,9 +171,15 @@ const Reports = () => {
     setReports((prev) => [{ ...newReport, id: newReport.reportId }, ...prev]);
   }, []);
 
-  const handleDeleteReport = useCallback((reportId) => {
+  const handleDeleteReport = useCallback(async (reportId) => {
+    const previous = reports;
     setReports((prev) => prev.filter((r) => r.id !== reportId && r.reportId !== reportId));
-  }, []);
+    try {
+      await deleteReport(reportId);
+    } catch (err) {
+      setReports(previous);
+    }
+  }, [reports]);
 
   const handleExportAll = useCallback(() => {
     // Generate combined bundle
@@ -212,8 +244,13 @@ const Reports = () => {
         totalCount={reports.length}
       />
 
-      {/* 5. Reports Table / Empty State */}
-      {filteredReports.length > 0 ? (
+      {/* 5. Reports Table / Loading / Empty State */}
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-16 space-y-3">
+          <Loader2 className="w-8 h-8 text-primary animate-spin" />
+          <p className="text-xs font-semibold text-text-secondary">Loading audit reports...</p>
+        </div>
+      ) : filteredReports.length > 0 ? (
         <ReportsTable
           reports={filteredReports}
           onPreviewReport={setPreviewReport}

@@ -30,17 +30,21 @@ const PERSONA_PRESETS = [
 
 const PrivacyPersonaCard = ({
   initialPersona = 'balanced',
+  initialFlags = null,
   onSavePersona,
 }) => {
   const [selectedPersona, setSelectedPersona] = useState(initialPersona);
-  const [flags, setFlags] = useState({
-    aiTraining: true,
-    biometricsStrict: selectedPersona === 'strict',
-    thirdPartyZeroTolerance: selectedPersona === 'strict',
-    maxRetention30Days: selectedPersona === 'strict',
-    requireCoppaAudits: true,
-  });
+  const [flags, setFlags] = useState(
+    initialFlags || {
+      aiTraining: true,
+      biometricsStrict: selectedPersona === 'strict',
+      thirdPartyZeroTolerance: selectedPersona === 'strict',
+      maxRetention30Days: selectedPersona === 'strict',
+      requireCoppaAudits: true,
+    }
+  );
   const [savedToast, setSavedToast] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const handleSelectPreset = (presetId) => {
     setSelectedPersona(presetId);
@@ -75,13 +79,18 @@ const PrivacyPersonaCard = ({
     setFlags((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleSave = () => {
-    onSavePersona?.({
-      persona: selectedPersona,
-      privacyFlags: flags,
-    });
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+  const handleSave = async () => {
+    setErrorMsg('');
+    try {
+      await onSavePersona?.({
+        persona: selectedPersona,
+        privacyFlags: flags,
+      });
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2500);
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || err.message || 'Failed to save persona.');
+    }
   };
 
   return (

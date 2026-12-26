@@ -21,6 +21,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getPolicies, enableMonitoring, disableMonitoring, deletePolicy } from '../services/api';
+import { getRiskLevelFromScore } from '../utils/riskScore';
+import { formatPolicyDisplayTitle } from '../utils/policyTitle';
 
 const CATEGORIES = ['All', 'Web Service', 'PDF Document', 'General'];
 
@@ -41,18 +43,25 @@ const MyPolicies = () => {
         const res = await getPolicies();
         const raw = res?.data?.policies || [];
         const formatted = raw.map((p) => {
-          const score = parseFloat(p.overall_score) || 0.0;
+          const parsedScore =
+            p.overall_score !== null && p.overall_score !== undefined
+              ? parseFloat(p.overall_score)
+              : NaN;
+          const hasValidScore = Number.isFinite(parsedScore) && parsedScore > 0;
+          const policyUrl = p.policy_url || p.website_url || '#';
           return {
             id: p.id,
-            name: p.title || 'Audited Web Policy',
+            name: formatPolicyDisplayTitle(p.title, policyUrl, p.summary),
             category: p.source_type === 'pdf' ? 'PDF Document' : 'Web Service',
-            url: p.policy_url || p.website_url || '#',
-            trustScore: score,
-            riskLevel: p.risk_level || (score >= 7 ? 'Low' : score >= 4 ? 'Moderate' : 'High'),
+            url: policyUrl,
+            trustScore: hasValidScore ? parsedScore : null,
+            riskLevel: hasValidScore ? (p.risk_level || getRiskLevelFromScore(parsedScore)) : 'Unavailable',
             monitoringActive: Boolean(p.monitoring_enabled),
             lastUpdated: p.updated_at ? new Date(p.updated_at).toLocaleDateString() : 'Recent',
             version: p.version_number ? `v${p.version_number}.0` : 'v1.0',
-            summary: p.summary || 'Privacy audit completed.',
+            summary: hasValidScore
+              ? (p.summary || 'Analysis summary unavailable.')
+              : 'Analysis unavailable — the previous audit did not complete. Re-analyze this policy to generate a risk score.',
           };
         });
         setPolicies(formatted);
@@ -130,10 +139,11 @@ const MyPolicies = () => {
   });
 
   const totalMonitored = policies.filter((p) => p.monitoringActive).length;
-  const highRiskCount = policies.filter((p) => p.riskLevel.toLowerCase() === 'high').length;
+  const highRiskCount = policies.filter((p) => p.riskLevel.toLowerCase().includes('high')).length;
+  const scoredPolicies = policies.filter((p) => p.trustScore !== null);
   const avgScore =
-    policies.length > 0
-      ? (policies.reduce((sum, p) => sum + p.trustScore, 0) / policies.length).toFixed(1)
+    scoredPolicies.length > 0
+      ? (scoredPolicies.reduce((sum, p) => sum + p.trustScore, 0) / scoredPolicies.length).toFixed(1)
       : '--';
 
   return (
@@ -291,8 +301,10 @@ const MyPolicies = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredPolicies.map((policy) => {
-            const isHigh = policy.riskLevel.toLowerCase() === 'high';
-            const isLow = policy.riskLevel.toLowerCase() === 'low';
+            const normRisk = (policy.riskLevel || '').toLowerCase();
+            const isUnavailable = policy.trustScore === null || normRisk === 'unavailable';
+            const isHigh = normRisk.includes('high');
+            const isLow = normRisk === 'low';
 
             return (
               <div
@@ -309,14 +321,16 @@ const MyPolicies = () => {
                     <div className="flex items-center gap-2">
                       <span
                         className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                          isHigh
+                          isUnavailable
+                            ? 'bg-background text-text-tertiary border-border'
+                            : isHigh
                             ? 'bg-danger/10 text-danger border-danger/20'
                             : isLow
                             ? 'bg-primary/10 text-primary border-primary/20'
                             : 'bg-warning/10 text-warning border-warning/20'
                         }`}
                       >
-                        {policy.riskLevel} Risk
+                        {isUnavailable ? 'Analysis unavailable' : `${policy.riskLevel} Risk`}
                       </span>
 
                       <button
@@ -354,11 +368,20 @@ const MyPolicies = () => {
 
                     {/* Trust Score Box */}
                     <div className="text-right shrink-0">
-                      <div className="text-lg font-black text-text-primary">
-                        {policy.trustScore.toFixed(1)}
-                        <span className="text-[10px] text-text-tertiary font-normal">/10</span>
-                      </div>
-                      <span className="text-[9px] text-text-tertiary font-bold uppercase">Score</span>
+                      {policy.trustScore !== null ? (
+                        <>
+                          <div className="text-lg font-black text-text-primary">
+                            {policy.trustScore.toFixed(1)}
+                            <span className="text-[10px] text-text-tertiary font-normal">/10</span>
+                          </div>
+                          <span className="text-[9px] text-text-tertiary font-bold uppercase">Score</span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-xs font-bold text-text-tertiary">Unavailable</div>
+                          <span className="text-[9px] text-text-tertiary font-bold uppercase">No Score</span>
+                        </>
+                      )}
                     </div>
                   </div>
 

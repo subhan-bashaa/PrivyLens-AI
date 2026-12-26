@@ -95,51 +95,103 @@ const CompareVersions = () => {
         const cmpRes = await compareVersions(currentPolicyId, selectedBaseVersion, selectedTargetVersion);
         const diffData = cmpRes?.data;
         if (diffData) {
-          const diffList = (diffData.addedClauses || []).map((c, i) => ({
+          const addedDiffs = (diffData.addedClauses || []).map((c, i) => ({
             clauseId: `add-${i}`,
-            title: 'Added Privacy Term',
+            section: 'Policy Addition',
+            title: 'Added Policy Clause',
             changeType: 'added',
-            severity: 'medium',
-            category: 'Updated Policy Clause',
-            baseText: '',
-            targetText: c,
+            severity: 'high',
+            category: 'Added Clause',
             oldText: '',
             newText: c,
-            aiAnalysis: 'Clause detected in updated revision.',
-            aiInterpretation: 'Clause detected in updated revision.',
+            targetText: c,
+            aiInterpretation: 'New clause introduced in the updated policy revision.',
           }));
+
+          const removedDiffs = (diffData.removedClauses || []).map((c, i) => ({
+            clauseId: `rem-${i}`,
+            section: 'Policy Removal',
+            title: 'Removed Policy Clause',
+            changeType: 'removed',
+            severity: 'medium',
+            category: 'Removed Clause',
+            oldText: c,
+            newText: '',
+            targetText: c,
+            aiInterpretation: 'Clause present in the previous version was removed or replaced.',
+          }));
+
+          const categoryDiffs = (diffData.categoryChanges || [])
+            .filter((cat) => cat.changed)
+            .map((cat, i) => ({
+              clauseId: `cat-${i}`,
+              section: cat.category,
+              title: `${cat.category} Changes`,
+              changeType: 'modified',
+              severity: cat.category === 'Third-Party Sharing' || cat.category === 'Data Collection' ? 'high' : 'medium',
+              category: cat.category,
+              oldText: cat.previous || 'No summary recorded in previous version.',
+              newText: cat.current || 'No summary recorded in current version.',
+              targetText: cat.current || cat.previous || '',
+              aiInterpretation: `Detected modification in ${cat.category} between v${diffData.fromVersion}.0 and v${diffData.toVersion}.0.`,
+            }));
+
+          const diffList = [...categoryDiffs, ...addedDiffs, ...removedDiffs];
 
           const vObjList = vList.map((v) => ({
             versionId: String(v.version_number),
             label: `v${v.version_number}.0 (${new Date(v.created_at).toLocaleDateString()})`,
           }));
 
+          const matchedPolicyName =
+            diffData.policyTitle ||
+            availablePolicies.find((p) => p.id === currentPolicyId)?.name ||
+            'Audited Policy';
+
+          const fromScore = typeof diffData.fromScore === 'number' ? diffData.fromScore : 0;
+          const toScore = typeof diffData.toScore === 'number' ? diffData.toScore : 0;
+          const delta = typeof diffData.scoreDelta === 'number' ? diffData.scoreDelta : 0;
+
+          const takeaways = (diffData.categoryChanges || [])
+            .filter((cat) => cat.changed)
+            .map((cat) => ({
+              title: `${cat.category} Updated`,
+              risk: cat.category === 'Third-Party Sharing' || cat.category === 'Data Collection' ? 'high' : 'medium',
+              desc: cat.current || cat.previous,
+            }));
+
           setComparison({
-            serviceName: diffData.policyTitle || 'Audited Policy',
+            serviceName: matchedPolicyName,
             policyId: currentPolicyId,
-            policy: { id: currentPolicyId, name: diffData.policyTitle || 'Audited Policy', icon: '📄' },
+            policy: { id: currentPolicyId, name: matchedPolicyName, icon: '📄' },
             versions: vObjList,
-            baseVersion: String(diffData.versionFrom?.version_number || 1),
-            targetVersion: String(diffData.versionTo?.version_number || 2),
-            baseDate: diffData.versionFrom?.created_at ? new Date(diffData.versionFrom.created_at).toLocaleDateString() : 'Baseline',
-            targetDate: diffData.versionTo?.created_at ? new Date(diffData.versionTo.created_at).toLocaleDateString() : 'Revision',
+            baseVersion: String(diffData.fromVersion ?? 1),
+            targetVersion: String(diffData.toVersion ?? 2),
+            baseDate: diffData.fromDate ? new Date(diffData.fromDate).toLocaleDateString() : 'Baseline',
+            targetDate: diffData.toDate ? new Date(diffData.toDate).toLocaleDateString() : 'Revision',
             scoreShift: {
-              delta: diffData.netRiskDelta || 0.0,
-              direction: (diffData.netRiskDelta || 0) > 0 ? 'worse' : 'better',
+              previous: fromScore.toFixed(1),
+              current: toScore.toFixed(1),
+              delta,
+              direction: delta < 0 ? 'down' : 'up',
             },
             stats: {
               totalChanges: diffList.length,
-              added: diffList.length,
-              removed: 0,
-              modified: 0,
-              unchanged: 0,
+              added: diffData.clausesAddedCount ?? addedDiffs.length,
+              removed: diffData.clausesRemovedCount ?? removedDiffs.length,
+              modified: categoryDiffs.length,
+              unchanged: (diffData.categoryChanges || []).filter((c) => !c.changed).length,
             },
-            overallSeverity: (diffData.netRiskDelta || 0) > 1 ? 'high' : 'medium',
+            overallSeverity: Math.abs(delta) >= 2 ? 'high' : Math.abs(delta) > 0 ? 'medium' : 'low',
             diffClauses: diffList,
             clauses: diffList,
-            executiveSummary: 'Automated policy diffing completed by PrivyLens AI.',
-            keyTakeaways: ['Revisions evaluated against statutory rules.'],
-            recommendedActions: ['Review highlighted clause additions.'],
+            categoryChanges: diffData.categoryChanges || [],
+            executiveSummary: `Comparison from v${diffData.fromVersion}.0 (${fromScore.toFixed(1)}/10, ${diffData.fromRiskLevel || 'Moderate'}) to v${diffData.toVersion}.0 (${toScore.toFixed(1)}/10, ${diffData.toRiskLevel || 'Moderate'}): ${diffData.riskTrend || 'Evaluated'}.`,
+            keyTakeaways: takeaways.length > 0 ? takeaways : [{ title: 'Version Diff Evaluated', risk: 'low', desc: 'Clause additions and removals compared across revisions.' }],
+            recommendedActions: [
+              'Review added or modified third-party sharing and data collection clauses.',
+              'Check your privacy preferences and opt-out controls if risk changed.',
+            ],
           });
         }
       } catch (err) {

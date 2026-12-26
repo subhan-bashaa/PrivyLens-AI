@@ -22,45 +22,94 @@ export const embeddingService = {
     }));
   },
 
-  // 2. Generate Vector Embeddings (Gemini text-embedding-004)
+  // 2. Generate Vector Embeddings (Gemini gemini-embedding-001, fixed 768 dimensions)
   async getEmbedding(text) {
     if (!env.geminiApiKey) {
-      return this.getLocalFallbackEmbedding(text);
+      throw new Error('GEMINI_API_KEY is not configured; cannot generate vector embeddings.');
     }
 
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${env.geminiApiKey}`;
-      const payload = {
-        model: 'models/text-embedding-004',
-        content: {
-          parts: [{ text: text.substring(0, 2048) }],
-        },
-      };
+    const model = env.geminiEmbeddingModel || 'gemini-embedding-001';
+    const expectedDim = env.embeddingDimensions || 768;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent?key=${env.geminiApiKey}`;
+    const payload = {
+      model: `models/${model}`,
+      content: {
+        parts: [{ text: String(text || '').substring(0, 4096) }],
+      },
+      outputDimensionality: expectedDim,
+    };
 
+    try {
       const res = await axios.post(endpoint, payload, {
         headers: { 'Content-Type': 'application/json' },
-        timeout: 10000,
+        timeout: 15000,
       });
 
       const values = res.data?.embedding?.values;
-      if (Array.isArray(values) && values.length > 0) {
-        return values;
+      if (!Array.isArray(values) || values.length !== expectedDim) {
+        throw new Error(
+          `Embedding dimension mismatch from ${model}: expected ${expectedDim}, got ${Array.isArray(values) ? values.length : 'none'}.`
+        );
       }
-      return this.getLocalFallbackEmbedding(text);
+      return values;
     } catch (err) {
-      logger.warn(`Gemini embedding failed (${err.message}). Using normalized fallback vector.`);
-      return this.getLocalFallbackEmbedding(text);
+      const msg = err.response?.data?.error?.message || err.message;
+      logger.error(`Gemini embedding generation failed (${model}): ${msg}`);
+      throw new Error(`Gemini embedding generation failed (${model}): ${msg}`);
     }
   },
 
-  // Batch Embedding Generation
+  // Batch Embedding Generation via batchEmbedContents (consistent 768-dim vectors)
   async getBatchEmbeddings(texts) {
-    const embeddings = [];
-    for (const text of texts) {
-      const emb = await this.getEmbedding(text);
-      embeddings.push(emb);
+    if (!Array.isArray(texts) || texts.length === 0) return [];
+    if (!env.geminiApiKey) {
+      throw new Error('GEMINI_API_KEY is not configured; cannot generate batch vector embeddings.');
     }
-    return embeddings;
+
+    const model = env.geminiEmbeddingModel || 'gemini-embedding-001';
+    const expectedDim = env.embeddingDimensions || 768;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:batchEmbedContents?key=${env.geminiApiKey}`;
+    const BATCH_SIZE = 50;
+    const allEmbeddings = [];
+
+    for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+      const slice = texts.slice(i, i + BATCH_SIZE);
+      const payload = {
+        requests: slice.map((text) => ({
+          model: `models/${model}`,
+          content: {
+            parts: [{ text: String(text || '').substring(0, 4096) }],
+          },
+          outputDimensionality: expectedDim,
+        })),
+      };
+
+      try {
+        const res = await axios.post(endpoint, payload, {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 25000,
+        });
+
+        const batch = res.data?.embeddings || [];
+        if (batch.length !== slice.length) {
+          throw new Error(`Batch embedding count mismatch: expected ${slice.length}, got ${batch.length}.`);
+        }
+        for (const item of batch) {
+          if (!Array.isArray(item?.values) || item.values.length !== expectedDim) {
+            throw new Error(
+              `Batch embedding dimension mismatch: expected ${expectedDim}, got ${Array.isArray(item?.values) ? item.values.length : 'none'}.`
+            );
+          }
+          allEmbeddings.push(item.values);
+        }
+      } catch (err) {
+        const msg = err.response?.data?.error?.message || err.message;
+        logger.error(`Gemini batch embedding failed (${model}): ${msg}`);
+        throw new Error(`Gemini batch embedding failed (${model}): ${msg}`);
+      }
+    }
+
+    return allEmbeddings;
   },
 
   // High-performance deterministic fallback vector (768 dimensions)

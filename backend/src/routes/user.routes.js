@@ -13,6 +13,9 @@ router.put('/profile', userController.updateProfile);
 router.get('/settings', userController.getSettings);
 router.put('/settings', userController.updateSettings);
 
+router.get('/export', userController.exportData);
+router.delete('/account', userController.deleteAccount);
+
 router.get('/stats', userController.getStats);
 
 export default router;

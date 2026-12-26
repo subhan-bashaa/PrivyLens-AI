@@ -6,8 +6,8 @@ export const privacyFactExtractionService = {
   async extractFacts(policyText, userRole = 'general') {
     logger.info('Extracting structured privacy facts across 10 statutory dimensions and full policy summary...');
 
-    // Support up to ~45,000 characters for complete policy coverage (e.g. comprehensive legal terms)
-    const truncated = policyText.length > 45000 ? policyText.substring(0, 45000) + '\n[...truncated...]' : policyText;
+    // Bound to ~11,000 characters (~2,750 tokens) to stay safely under Groq TPM limits
+    const truncated = policyText.length > 11000 ? policyText.substring(0, 11000) + '\n[...truncated...]' : policyText;
 
     const systemPrompt = `You are the PrivyLens AI Privacy Intelligence and Summarization Engine.
 Your objective is to thoroughly analyze the provided privacy policy, extract verifiable facts, and generate a comprehensive, plain-language summary of the entire policy.

@@ -40,9 +40,16 @@ const CATEGORY_DEFINITIONS = [
 ];
 
 const getScoreColor = (val) => {
-  if (val >= 8.0) return { bar: 'bg-emerald-500', text: 'text-emerald-600', label: 'Strong' };
-  if (val >= 5.0) return { bar: 'bg-amber-500', text: 'text-amber-600', label: 'Moderate' };
-  return { bar: 'bg-red-500', text: 'text-red-600', label: 'High Risk' };
+  if (val === null || val === undefined || Number.isNaN(val)) {
+    return { bar: 'bg-border', text: 'text-text-tertiary', badge: 'bg-background text-text-tertiary', label: 'N/A' };
+  }
+  if (val <= 3.0) {
+    return { bar: 'bg-emerald-500', text: 'text-emerald-600', badge: 'bg-emerald-500/10 text-emerald-600', label: 'Low Risk' };
+  }
+  if (val <= 6.0) {
+    return { bar: 'bg-amber-500', text: 'text-amber-600', badge: 'bg-amber-500/10 text-amber-600', label: 'Moderate' };
+  }
+  return { bar: 'bg-red-500', text: 'text-red-600', badge: 'bg-red-500/10 text-red-600', label: 'High Risk' };
 };
 
 const CategoryScoresList = ({ scores = {} }) => {
@@ -72,9 +79,10 @@ const CategoryScoresList = ({ scores = {} }) => {
       {/* Category Items Grid */}
       <div className="grid grid-cols-1 gap-2.5">
         {CATEGORY_DEFINITIONS.map((cat) => {
-          const scoreVal = scores[cat.key] !== undefined ? scores[cat.key] : 7.0;
-          const percentage = Math.min(Math.max((scoreVal / 10) * 100, 0), 100);
-          const { bar, text, label } = getScoreColor(scoreVal);
+          const scoreVal = scores[cat.key] !== undefined ? scores[cat.key] : null;
+          const hasScore = typeof scoreVal === 'number' && !Number.isNaN(scoreVal);
+          const percentage = hasScore ? Math.min(Math.max((scoreVal / 10) * 100, 0), 100) : 0;
+          const { bar, text, badge, label } = getScoreColor(scoreVal);
 
           return (
             <div
@@ -88,18 +96,10 @@ const CategoryScoresList = ({ scores = {} }) => {
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <span className={`text-xs font-black ${text}`}>
-                    {scoreVal.toFixed(1)}
-                    <span className="text-[10px] text-text-tertiary font-normal ml-0.5">/10</span>
+                    {hasScore ? scoreVal.toFixed(1) : 'N/A'}
+                    {hasScore && <span className="text-[10px] text-text-tertiary font-normal ml-0.5">/10</span>}
                   </span>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                      scoreVal >= 8
-                        ? 'bg-emerald-500/10 text-emerald-600'
-                        : scoreVal >= 5
-                        ? 'bg-amber-500/10 text-amber-600'
-                        : 'bg-red-500/10 text-red-600'
-                    }`}
-                  >
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${badge}`}>
                     {label}
                   </span>
                 </div>

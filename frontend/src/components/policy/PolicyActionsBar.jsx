@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   FileSearch,
@@ -10,17 +10,67 @@ import {
   Sparkles,
   Trash2,
   Loader2,
+  Bookmark,
 } from 'lucide-react';
 import { useChat } from '../../context/ChatContext';
-import { deletePolicy } from '../../services/api';
+import { deletePolicy, getBookmarks, createBookmark, deleteBookmark } from '../../services/api';
+import { exportPolicyReportFromApi } from '../../utils/reportExport';
 
 const PolicyActionsBar = ({ policy, onOpenChat }) => {
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [exportFormat, setExportFormat] = useState('PDF');
+  const [exportFeedback, setExportFeedback] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [isBookmarked, setIsBookmarked] = useState(false);
+  const [bookmarkLoading, setBookmarkLoading] = useState(false);
   const navigate = useNavigate();
   const { openChatWithPolicy } = useChat();
+
+  useEffect(() => {
+    let active = true;
+    const checkBookmark = async () => {
+      if (!policy?.id) return;
+      try {
+        const res = await getBookmarks();
+        const list = res?.data?.bookmarks || [];
+        if (active) {
+          setIsBookmarked(list.some((b) => b.policy_id === policy.id));
+        }
+      } catch {
+        // ignore if unauthenticated
+      }
+    };
+    checkBookmark();
+    return () => {
+      active = false;
+    };
+  }, [policy?.id]);
+
+  const handleToggleBookmark = async () => {
+    if (!policy?.id || bookmarkLoading) return;
+    setBookmarkLoading(true);
+    try {
+      if (isBookmarked) {
+        await deleteBookmark(policy.id);
+        setIsBookmarked(false);
+      } else {
+        await createBookmark({
+          policyId: policy.id,
+          title: policy.name || policy.title,
+          url: policy.url || policy.policy_url || '#',
+        });
+        setIsBookmarked(true);
+      }
+    } catch (err) {
+      if (err?.response?.status === 409) {
+        setIsBookmarked(true);
+      }
+    } finally {
+      setBookmarkLoading(false);
+    }
+  };
 
   const handleChatClick = () => {
     openChatWithPolicy(policy.id);
@@ -45,24 +95,24 @@ const PolicyActionsBar = ({ policy, onOpenChat }) => {
     }
   };
 
-  const handleExportPDF = () => {
+  const handleExportReport = async () => {
+    if (downloading || !policy?.id) return;
     setDownloading(true);
-    setTimeout(() => {
+    setExportFeedback(null);
+    try {
+      const result = await exportPolicyReportFromApi(policy.id, exportFormat);
+      setExportFeedback({
+        type: 'success',
+        message: `Exported ${result.filename} from saved audit data.`,
+      });
+    } catch (err) {
+      setExportFeedback({
+        type: 'error',
+        message: err?.response?.data?.message || err.message || 'Failed to export report.',
+      });
+    } finally {
       setDownloading(false);
-      // Create a downloadable audit report
-      const element = document.createElement('a');
-      const file = new Blob(
-        [
-          `PrivyLens AI — Executive Privacy Report\nService: ${policy.name}\nTrust Score: ${policy.trustScore}/10\nRisk Profile: ${policy.riskLevel}\nAnalyzed: ${policy.lastAnalyzed}\n\nSummary:\n${policy.recommendation?.summary || 'Policy analyzed by PrivyLens AI engine.'}\n\nGenerated automatically via PrivyLens AI.`,
-        ],
-        { type: 'text/plain' }
-      );
-      element.href = URL.createObjectURL(file);
-      element.download = `${policy.name.toLowerCase()}-privacy-report.txt`;
-      document.body.appendChild(element);
-      element.click();
-      document.body.removeChild(element);
-    }, 800);
+    }
   };
 
   return (
@@ -113,20 +163,33 @@ const PolicyActionsBar = ({ policy, onOpenChat }) => {
             </button>
 
             {/* Export Report */}
-            <button
-              type="button"
-              onClick={handleExportPDF}
-              disabled={downloading}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-text-secondary bg-card-hover border border-border hover:border-primary/40 hover:text-primary transition-all duration-200 cursor-pointer disabled:opacity-50"
-              title="Download report"
-            >
-              {downloading ? (
-                <div className="w-3.5 h-3.5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5 text-text-tertiary" />
-              )}
-              <span>Export</span>
-            </button>
+            <div className="inline-flex items-center gap-1">
+              <select
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value)}
+                disabled={downloading}
+                aria-label="Report export format"
+                className="px-2 py-2 rounded-xl text-xs font-semibold text-text-secondary bg-card-hover border border-border focus:outline-none focus:border-primary"
+              >
+                <option value="PDF">TXT/Brief</option>
+                <option value="JSON">JSON</option>
+                <option value="CSV">CSV</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleExportReport}
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-text-secondary bg-card-hover border border-border hover:border-primary/40 hover:text-primary transition-all duration-200 cursor-pointer disabled:opacity-50"
+                title="Download report from backend"
+              >
+                {downloading ? (
+                  <div className="w-3.5 h-3.5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-text-tertiary" />
+                )}
+                <span>{downloading ? 'Exporting...' : 'Export'}</span>
+              </button>
+            </div>
 
             {/* Share Link */}
             <button
@@ -148,6 +211,22 @@ const PolicyActionsBar = ({ policy, onOpenChat }) => {
               )}
             </button>
 
+            {/* Bookmark Toggle */}
+            <button
+              type="button"
+              disabled={bookmarkLoading}
+              onClick={handleToggleBookmark}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 cursor-pointer disabled:opacity-50 ${
+                isBookmarked
+                  ? 'bg-primary/10 border-primary/40 text-primary'
+                  : 'text-text-secondary bg-card-hover border-border hover:border-primary/40 hover:text-primary'
+              }`}
+              title={isBookmarked ? 'Remove bookmark' : 'Bookmark this policy'}
+            >
+              <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-primary text-primary' : 'text-text-tertiary'}`} />
+              <span>{isBookmarked ? 'Bookmarked' : 'Bookmark'}</span>
+            </button>
+
             {/* Delete Policy */}
             <button
               type="button"
@@ -160,6 +239,17 @@ const PolicyActionsBar = ({ policy, onOpenChat }) => {
             </button>
           </div>
         </div>
+        {exportFeedback && (
+          <div
+            className={`mt-3 px-3 py-2 rounded-xl text-xs font-medium border ${
+              exportFeedback.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+                : 'bg-danger/10 border-danger/30 text-danger'
+            }`}
+          >
+            {exportFeedback.message}
+          </div>
+        )}
       </div>
 
       {/* Delete Confirmation Modal */}

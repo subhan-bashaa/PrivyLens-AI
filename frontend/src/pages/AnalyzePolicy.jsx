@@ -49,9 +49,11 @@ const AnalyzePolicy = () => {
   const [enableMonitoring, setEnableMonitoring] = useState(true);
   const [error, setError] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isDone, setIsDone] = useState(false);
   const [analyzedPolicyName, setAnalyzedPolicyName] = useState('Target Policy');
   const [recentPolicies, setRecentPolicies] = useState([]);
   const [createdPolicyId, setCreatedPolicyId] = useState(null);
+  const [unsupportedDoc, setUnsupportedDoc] = useState(null);
 
   useEffect(() => {
     // Fetch user's existing analyzed policies from live database
@@ -149,7 +151,9 @@ const AnalyzePolicy = () => {
     }
 
     setAnalyzedPolicyName(targetName);
+    setUnsupportedDoc(null);
     setIsAnalyzing(true);
+    setIsDone(false);
 
     try {
       let res;
@@ -167,19 +171,43 @@ const AnalyzePolicy = () => {
         });
       }
 
+      if (res?.data?.isUnsupportedDocument || res?.data?.privacyAnalysisApplicable === false) {
+        setIsAnalyzing(false);
+        setIsDone(false);
+        setCreatedPolicyId(null);
+        setUnsupportedDoc({
+          title: res.data?.policy?.title || targetName,
+          documentType: res.data?.documentType || 'GENERAL_DOCUMENT',
+          documentTypeLabel: res.data?.documentTypeLabel || 'General / Educational Document',
+          analysisScope: res.data?.analysisScope || 'Not Applicable',
+          message:
+            res.data?.message ||
+            'This document does not appear to be a Privacy Policy or Terms of Service document. Please upload a valid privacy policy to perform privacy risk analysis.',
+        });
+        return;
+      }
+
       const policyId = res?.data?.policy?.id || res?.data?.policyId;
       if (policyId) {
         setCreatedPolicyId(policyId);
       }
+      setIsDone(true);
     } catch (err) {
       console.error('Analysis error:', err);
       setIsAnalyzing(false);
-      setError(err?.response?.data?.message || err?.message || 'Error executing policy intelligence analysis.');
+      setIsDone(false);
+      const isTimeout = err?.code === 'ECONNABORTED' || err?.message?.toLowerCase().includes('timeout');
+      setError(
+        isTimeout
+          ? 'The AI analysis took longer than expected (120s timeout). Please retry or paste the policy text directly.'
+          : err?.response?.data?.message || err?.message || 'Error executing policy intelligence analysis.'
+      );
     }
   };
 
   const handleAnalysisComplete = () => {
     setIsAnalyzing(false);
+    setIsDone(false);
     if (createdPolicyId) {
       navigate(`/policy/${createdPolicyId}/summary?persona=${encodeURIComponent(persona)}`);
     } else {
@@ -202,6 +230,35 @@ const AnalyzePolicy = () => {
           PrivyLens AI unpacks clauses, identifies red flags, and calculates a trust score in seconds.
         </p>
       </div>
+
+      {/* Unsupported Document Gate Notice */}
+      {unsupportedDoc && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-5 sm:p-6 space-y-3 animate-fade-in">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400">
+                Privacy Policy Analysis: Not Applicable
+              </span>
+              <h3 className="text-base font-bold text-text-primary mt-2">
+                {unsupportedDoc.title}
+              </h3>
+              <p className="text-xs font-semibold text-text-secondary mt-0.5">
+                Document Type: {unsupportedDoc.documentTypeLabel}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnsupportedDoc(null)}
+              className="text-xs font-semibold text-text-tertiary hover:text-text-primary cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+          <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
+            {unsupportedDoc.message}
+          </p>
+        </div>
+      )}
 
       {/* Main Analysis Card */}
       <div className="bg-card rounded-2xl border border-border shadow-sm p-6 md:p-8 space-y-6">
@@ -379,6 +436,7 @@ const AnalyzePolicy = () => {
       <AnalysisProgressModal
         isOpen={isAnalyzing}
         policyName={analyzedPolicyName}
+        isDone={isDone}
         onComplete={handleAnalysisComplete}
       />
     </div>

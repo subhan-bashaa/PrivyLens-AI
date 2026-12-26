@@ -1,4 +1,5 @@
 import policyExtractionService from './policyExtractionService.js';
+import documentClassificationService from './documentClassificationService.js';
 import privacyFactExtractionService from './privacyFactExtractionService.js';
 import privacyMappingService from './privacyMappingService.js';
 import riskAssessmentService from './riskAssessmentService.js';
@@ -18,12 +19,20 @@ export const policyService = {
 
     // 1. Extraction Phase (with Browser Internal Page & Cookie Banner detection)
     let extracted;
-    if (url) {
+    if (text) {
+      extracted = policyExtractionService.extractFromText(text);
+      if (url) {
+        extracted.policyUrl = url;
+        try {
+          extracted.websiteUrl = new URL(url).origin;
+        } catch {
+          extracted.websiteUrl = '';
+        }
+      }
+    } else if (url) {
       extracted = await policyExtractionService.extractFromUrl(url);
     } else if (pdfBuffer) {
       extracted = await policyExtractionService.extractFromPdf(pdfBuffer, filename);
-    } else if (text) {
-      extracted = policyExtractionService.extractFromText(text);
     } else {
       throw new Error('No policy content provided.');
     }
@@ -59,6 +68,36 @@ export const policyService = {
     }
 
     const { title, websiteUrl, policyUrl, extractedText, contentHash, sourceType, hasCookieBanner, cookieBannerSignal } = extracted;
+
+    // 1B. Document Classification Gate (runs BEFORE DB persistence or any LLM call)
+    const classification = documentClassificationService.classify(extractedText);
+    if (!classification.privacyAnalysisApplicable) {
+      logger.warn(
+        `Blocked privacy analysis for non-privacy document (${classification.documentType}): "${title}"`
+      );
+      return {
+        supported: false,
+        isUnsupportedDocument: true,
+        privacyAnalysisApplicable: false,
+        documentType: classification.documentType,
+        documentTypeLabel: classification.label,
+        analysisScope: classification.analysisScope,
+        monitoringEligible: false,
+        message: classification.message,
+        policy: {
+          title,
+          url: policyUrl,
+          lastUpdated: new Date().toISOString(),
+        },
+        score: null,
+        categoryScores: {},
+        redFlags: [],
+        positiveFindings: [],
+        recommendations: [],
+        evidence: [],
+        references: [],
+      };
+    }
 
     // 2. Policy Record Retrieval / Creation
     let policy = await policyModel.findByUrl(userId, policyUrl);
@@ -316,7 +355,7 @@ export const policyService = {
       error.statusCode = 404;
       throw error;
     }
-    if (userId && policy.user_id && policy.user_id !== userId) {
+    if (policy.user_id && policy.user_id !== userId) {
       const error = new Error('Policy not found or unauthorized.');
       error.statusCode = 404;
       throw error;
@@ -335,8 +374,8 @@ export const policyService = {
   },
 
   // Lookup Policy by URL or Domain for Extension & Quick Inspector
-  async lookupPolicy(url, domain) {
-    return await policyModel.findByDomainOrUrl(domain, url);
+  async lookupPolicy(url, domain, userId = null) {
+    return await policyModel.findByDomainOrUrl(domain, url, userId);
   },
 
   // Delete Policy
@@ -358,7 +397,7 @@ export const policyService = {
 
   // Compare Two Policy Versions (Phase 15 Version Comparison)
   async compareVersions(policyId, userId, fromVer, toVer) {
-    await this.getPolicyById(policyId, userId);
+    const policy = await this.getPolicyById(policyId, userId);
     const versions = await policyVersionModel.findByPolicyId(policyId);
 
     if (versions.length < 2 && (!fromVer || !toVer)) {
@@ -401,18 +440,52 @@ export const policyService = {
       if (!paras2.has(p) && p.length > 30) removedClauses.push(p);
     });
 
+    const extractPillarText = (val) => {
+      if (!val) return '';
+      if (typeof val === 'string') return val;
+      if (Array.isArray(val)) return val.join(', ');
+      return val.summary || '';
+    };
+
+    const pillarDefs = [
+      { key: 'data_collection', label: 'Data Collection' },
+      { key: 'data_sharing', label: 'Third-Party Sharing' },
+      { key: 'tracking', label: 'Cookies & Tracking' },
+      { key: 'retention', label: 'Data Retention' },
+      { key: 'user_rights', label: 'User Rights' },
+    ];
+
+    const categoryChanges = pillarDefs
+      .map(({ key, label }) => {
+        const previous = extractPillarText(a1?.[key]);
+        const current = extractPillarText(a2?.[key]);
+        return {
+          category: label,
+          previous,
+          current,
+          changed: Boolean((previous || current) && previous !== current),
+        };
+      })
+      .filter((c) => c.changed || c.current);
+
     return {
       policyId,
+      policyTitle: policy?.title || 'Audited Policy',
       fromVersion: v1.version_number,
       toVersion: v2.version_number,
+      fromDate: v1.created_at,
+      toDate: v2.created_at,
       fromScore: s1,
       toScore: s2,
+      fromRiskLevel: a1?.risk_level || 'Moderate',
+      toRiskLevel: a2?.risk_level || 'Moderate',
       scoreDelta,
       riskTrend: scoreDelta > 0 ? 'Risk Increased' : scoreDelta < 0 ? 'Risk Decreased' : 'Risk Unchanged',
       clausesAddedCount: addedClauses.length,
       clausesRemovedCount: removedClauses.length,
       addedClauses: addedClauses.slice(0, 10),
       removedClauses: removedClauses.slice(0, 10),
+      categoryChanges,
     };
   },
 };

@@ -10,6 +10,7 @@ router.use(requireAuth);
 router.post('/enable', monitoringController.enable);
 router.post('/disable', monitoringController.disable);
 router.get('/', monitoringController.list);
+router.delete('/simulations', monitoringController.clearSimulations);
 router.post('/:id/check', monitoringController.checkNow);
 
 export default router;

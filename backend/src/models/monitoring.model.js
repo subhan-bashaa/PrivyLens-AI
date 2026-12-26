@@ -28,9 +28,15 @@ export const monitoringModel = {
 
   async findByPolicyId(policyId) {
     const query = `
-      SELECT m.*, p.title as policy_title, p.policy_url, p.user_id
+      SELECT m.*, p.title as policy_title, p.policy_url, p.user_id,
+             u.email as user_email, u.name as user_name,
+             COALESCE(us.email_notifications, true) as email_notifications,
+             pv.id as current_version_id, pv.content_hash, pv.version_number
       FROM monitoring m
       JOIN policies p ON m.policy_id = p.id
+      LEFT JOIN users u ON p.user_id = u.id
+      LEFT JOIN user_settings us ON us.user_id = u.id
+      LEFT JOIN policy_versions pv ON p.current_version_id = pv.id
       WHERE m.policy_id = $1;
     `;
     const { rows } = await pool.query(query, [policyId]);
@@ -41,10 +47,12 @@ export const monitoringModel = {
     const query = `
       SELECT m.*, p.title as policy_title, p.policy_url, p.user_id,
              u.email as user_email, u.name as user_name,
-             pv.content_hash, pv.version_number
+             COALESCE(us.email_notifications, true) as email_notifications,
+             pv.id as current_version_id, pv.content_hash, pv.version_number
       FROM monitoring m
       JOIN policies p ON m.policy_id = p.id
       JOIN users u ON p.user_id = u.id
+      LEFT JOIN user_settings us ON us.user_id = u.id
       LEFT JOIN policy_versions pv ON p.current_version_id = pv.id
       WHERE m.enabled = true;
     `;
@@ -67,7 +75,9 @@ export const monitoringModel = {
   async findByUserId(userId) {
     const query = `
       SELECT m.*, p.title as policy_title, p.website_url, p.policy_url,
-             pa.overall_score, pa.risk_level
+             pv.version_number,
+             pa.overall_score, pa.risk_level,
+             (SELECT COUNT(*) FROM alerts a WHERE a.policy_id = p.id AND a.type = 'policy_drift') as drift_count
       FROM monitoring m
       JOIN policies p ON m.policy_id = p.id
       LEFT JOIN policy_versions pv ON p.current_version_id = pv.id

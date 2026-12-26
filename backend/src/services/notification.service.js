@@ -6,54 +6,57 @@ let transporter = null;
 
 if (env.smtp.user && env.smtp.password && !env.smtp.password.includes('your_email_app_password')) {
   try {
-    const isGmail = env.smtp.host?.includes('gmail') || env.smtp.user?.includes('@gmail.com');
     const cleanPassword = env.smtp.password.replace(/\s+/g, '').trim();
 
-    const transportConfig = isGmail
-      ? {
-          service: 'gmail',
-          auth: {
-            user: env.smtp.user.trim(),
-            pass: cleanPassword,
-          },
-        }
-      : {
-          host: env.smtp.host,
-          port: env.smtp.port,
-          secure: env.smtp.port === 465,
-          auth: {
-            user: env.smtp.user.trim(),
-            pass: cleanPassword,
-          },
-        };
+    const transportConfig = {
+      host: env.smtp.host || 'smtp.gmail.com',
+      port: env.smtp.port || 465,
+      secure: (env.smtp.port || 465) === 465,
+      auth: {
+        user: env.smtp.user.trim(),
+        pass: cleanPassword,
+      },
+    };
 
     transporter = nodemailer.createTransport(transportConfig);
-    logger.info(`SMTP notification transport configured for ${isGmail ? 'Gmail' : env.smtp.host} (${env.smtp.user})`);
+    logger.info(`SMTP notification transport configured for ${transportConfig.host}:${transportConfig.port} (${env.smtp.user})`);
   } catch (err) {
     logger.warn(`SMTP initialization error: ${err.message}`);
   }
 }
 
 export const notificationService = {
-  async sendPolicyDriftEmail(toEmail, { policyName, changeSummary, oldScore, newScore, policyUrl }) {
+  async verifyConnection() {
     if (!transporter) {
-      logger.info(`[MOCK EMAIL DISPATCH] To: ${toEmail} | Subject: Policy Drift Alert: ${policyName}`);
-      logger.info(`Details: Score changed from ${oldScore} to ${newScore}. Changes: ${changeSummary}`);
+      return { ok: false, error: 'SMTP credentials are not configured.' };
+    }
+    try {
+      await transporter.verify();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
+  async sendPolicyCleanEmail(toEmail, { policyName, score, policyUrl, checkedAt }) {
+    if (!transporter) {
+      logger.info(`[MOCK EMAIL DISPATCH] To: ${toEmail} | Subject: Policy Verified Clean: ${policyName}`);
       return false;
     }
 
+    const checkedTime = checkedAt ? new Date(checkedAt).toLocaleString() : new Date().toLocaleString();
     const htmlContent = `
       <div style="font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; border-radius: 12px;">
-        <h2 style="color: #10b981;">🛡️ PrivyLens AI — Policy Drift Alert</h2>
-        <p>A monitored privacy policy has been updated: <strong>${policyName}</strong></p>
+        <h2 style="color: #10b981;">🛡️ PrivyLens AI — Policy Monitoring Report</h2>
+        <p>Your monitored privacy policy was checked and <strong>no changes were detected</strong>: <strong>${policyName}</strong></p>
         <div style="background: rgba(255,255,255,0.05); padding: 16px; border-radius: 8px; margin: 16px 0;">
-          <p><strong>Previous Risk Score:</strong> ${oldScore} / 10</p>
-          <p><strong>New Risk Score:</strong> ${newScore} / 10</p>
-          <p><strong>Summary of Modifications:</strong></p>
-          <p>${changeSummary}</p>
+          <p><strong>Status:</strong> Clean (SHA-256 content signature unchanged)</p>
+          <p><strong>Current Score:</strong> ${score ?? 'N/A'} / 10</p>
+          <p><strong>Checked At:</strong> ${checkedTime}</p>
+          <p><strong>Policy URL:</strong> ${policyUrl}</p>
         </div>
-        <a href="${env.clientUrl}/policies" style="background: #10b981; color: #0f172a; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">
-          View Full Audit Diff in Dashboard
+        <a href="${env.clientUrl}/monitoring" style="background: #10b981; color: #0f172a; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">
+          View Monitoring Dashboard
         </a>
       </div>
     `;
@@ -62,10 +65,57 @@ export const notificationService = {
       await transporter.sendMail({
         from: env.smtp.from,
         to: toEmail,
-        subject: `⚠️ Privacy Policy Changed: ${policyName}`,
+        subject: `✅ Privacy Policy Unchanged: ${policyName}`,
         html: htmlContent,
       });
-      logger.info(`Policy drift email notification successfully sent to ${toEmail}`);
+      logger.info(`Policy clean-status email notification sent to ${toEmail}`);
+      return true;
+    } catch (error) {
+      logger.error(`Failed to send clean-status email to ${toEmail}: ${error.message}`);
+      return false;
+    }
+  },
+
+  async sendPolicyDriftEmail(toEmail, { policyName, changeSummary, oldScore, newScore, policyUrl, isSimulated = false }) {
+    if (!transporter) {
+      logger.info(`[MOCK EMAIL DISPATCH] To: ${toEmail} | Subject: ${isSimulated ? '[TEST / SIMULATED] ' : ''}Policy Drift Alert: ${policyName}`);
+      logger.info(`Details: Score changed from ${oldScore} to ${newScore}. Changes: ${changeSummary}`);
+      return false;
+    }
+
+    const bannerHtml = isSimulated
+      ? `<div style="background: #f59e0b; color: #0f172a; padding: 8px 12px; border-radius: 6px; font-weight: bold; margin-bottom: 14px; font-size: 12px;">
+           🧪 TEST / SIMULATED NOTIFICATION — No actual change occurred to your saved policy baseline.
+         </div>`
+      : '';
+
+    const htmlContent = `
+      <div style="font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; border-radius: 12px;">
+        ${bannerHtml}
+        <h2 style="color: ${isSimulated ? '#f59e0b' : '#10b981'};">🛡️ PrivyLens AI — ${isSimulated ? '[TEST / SIMULATED] ' : ''}Policy Drift Alert</h2>
+        <p>${isSimulated ? 'A <strong>simulated test change</strong> was run on' : 'A monitored privacy policy has been updated:'} <strong>${policyName}</strong></p>
+        <div style="background: rgba(255,255,255,0.05); padding: 16px; border-radius: 8px; margin: 16px 0;">
+          <p><strong>${isSimulated ? 'Real Baseline Score (Unchanged):' : 'Previous Risk Score:'}</strong> ${oldScore} / 10</p>
+          <p><strong>${isSimulated ? 'Simulated Test Score:' : 'New Risk Score:'}</strong> ${newScore} / 10</p>
+          <p><strong>Summary of Modifications:</strong></p>
+          <p>${changeSummary}</p>
+        </div>
+        <a href="${env.clientUrl}/monitoring" style="background: ${isSimulated ? '#f59e0b' : '#10b981'}; color: #0f172a; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">
+          View Monitoring Dashboard
+        </a>
+      </div>
+    `;
+
+    try {
+      await transporter.sendMail({
+        from: env.smtp.from,
+        to: toEmail,
+        subject: isSimulated
+          ? `🧪 [TEST / SIMULATED] Privacy Policy Drift: ${policyName}`
+          : `⚠️ Privacy Policy Changed: ${policyName}`,
+        html: htmlContent,
+      });
+      logger.info(`${isSimulated ? '[TEST / SIMULATED] ' : ''}Policy drift email notification successfully sent to ${toEmail}`);
       return true;
     } catch (error) {
       logger.error(`Failed to send email notification to ${toEmail}: ${error.message}`);

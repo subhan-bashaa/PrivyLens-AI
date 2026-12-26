@@ -14,7 +14,11 @@ export const reportModel = {
   async findByUserId(userId) {
     const query = `
       SELECT r.*, p.title as policy_title, p.policy_url, p.website_url,
-             pa.overall_score, pa.risk_level
+             pv.version_number,
+             pa.overall_score, pa.risk_level, pa.summary,
+             pa.data_collection, pa.data_sharing, pa.tracking, pa.retention,
+             pa.user_rights, pa.security, pa.red_flags, pa.positive_findings,
+             pa.recommendations, pa.category_scores, pa.evidence_records
       FROM reports r
       JOIN policies p ON r.policy_id = p.id
       LEFT JOIN policy_versions pv ON p.current_version_id = pv.id
@@ -29,9 +33,11 @@ export const reportModel = {
   async findById(reportId, userId) {
     const query = `
       SELECT r.*, p.title as policy_title, p.policy_url, p.website_url,
+             pv.version_number,
              pa.overall_score, pa.risk_level, pa.summary, pa.data_collection,
              pa.data_sharing, pa.tracking, pa.retention, pa.user_rights,
-             pa.security, pa.red_flags, pa.positive_findings, pa.recommendations
+             pa.security, pa.red_flags, pa.positive_findings, pa.recommendations,
+             pa.category_scores, pa.evidence_records
       FROM reports r
       JOIN policies p ON r.policy_id = p.id
       LEFT JOIN policy_versions pv ON p.current_version_id = pv.id

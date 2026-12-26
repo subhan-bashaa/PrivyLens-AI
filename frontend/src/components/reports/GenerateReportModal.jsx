@@ -1,39 +1,39 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   X,
   Sparkles,
-  CheckCircle2,
   FileBarChart,
   Scale,
   GitCompare,
   FileCode,
   Loader2,
+  AlertTriangle,
+  Shield,
 } from 'lucide-react';
-
-const SERVICES = [
-  { id: 'instagram', name: 'Instagram', icon: '📸', defaultScore: 4.8, risk: 'High' },
-  { id: 'whatsapp', name: 'WhatsApp', icon: '💬', defaultScore: 7.2, risk: 'Medium' },
-  { id: 'spotify', name: 'Spotify', icon: '🎵', defaultScore: 8.4, risk: 'Low' },
-  { id: 'notion', name: 'Notion', icon: '📝', defaultScore: 8.9, risk: 'Low' },
-  { id: 'tiktok', name: 'TikTok', icon: '📱', defaultScore: 3.9, risk: 'High' },
-];
+import { getPolicies, generateReport } from '../../services/api';
 
 const REPORT_TYPES = [
   { id: 'executive', name: 'Executive Privacy Brief', icon: FileBarChart, defaultFormat: 'PDF' },
-  { id: 'compliance', name: 'Compliance Audit (GDPR/CCPA)', icon: Scale, defaultFormat: 'PDF' },
-  { id: 'benchmark', name: 'Competitive Benchmark Matrix', icon: GitCompare, defaultFormat: 'CSV' },
-  { id: 'manifest', name: 'Complete Clause Manifest', icon: FileCode, defaultFormat: 'JSON' },
+  { id: 'compliance', name: 'Compliance Audit (GDPR/CCPA/DPDP)', icon: Scale, defaultFormat: 'PDF' },
+  { id: 'benchmark', name: 'Category Risk Matrix', icon: GitCompare, defaultFormat: 'CSV' },
+  { id: 'manifest', name: 'Complete Clause & Evidence Manifest', icon: FileCode, defaultFormat: 'JSON' },
 ];
 
 const FORMATS = ['PDF', 'CSV', 'JSON'];
 
 const MODULE_OPTIONS = [
-  { id: 'trust_score', label: 'Overall Trust Score & Rating', default: true },
-  { id: 'category_pillars', label: '6 Category Score Pillars Breakdown', default: true },
-  { id: 'red_flags', label: 'Critical Red Flags & Verbatim Clauses', default: true },
-  { id: 'compliance_grid', label: 'Statutory Compliance Checkpoints (GDPR, CCPA)', default: true },
-  { id: 'user_actions', label: 'Recommended User Defense & Opt-Out Actions', default: true },
+  { id: 'trust_score', label: 'Overall Risk Score & Rating' },
+  { id: 'category_pillars', label: 'Category-Wise Findings (Collection, Sharing, Tracking, Retention, Rights, Security)' },
+  { id: 'red_flags', label: 'Critical Red Flags & Evidence Quotes' },
+  { id: 'user_actions', label: 'Recommended User Defense & Actions' },
 ];
+
+function extractListTexts(items = []) {
+  return (Array.isArray(items) ? items : [])
+    .map((item) => (typeof item === 'string' ? item : item?.text || item?.title || item?.description || ''))
+    .filter(Boolean);
+}
 
 const GenerateReportModal = ({
   isOpen,
@@ -41,16 +41,54 @@ const GenerateReportModal = ({
   onCreateReport,
   initialTemplate,
 }) => {
-  const [selectedService, setSelectedService] = useState('instagram');
-  const [selectedType, setSelectedType] = useState(
-    initialTemplate?.templateId || 'executive'
-  );
-  const [selectedFormat, setSelectedFormat] = useState(
-    initialTemplate?.format || 'PDF'
-  );
-  const [includedModules, setIncludedModules] = useState(['trust_score', 'category_pillars', 'red_flags', 'compliance_grid', 'user_actions']);
+  const [policies, setPolicies] = useState([]);
+  const [loadingPolicies, setLoadingPolicies] = useState(false);
+  const [selectedPolicyId, setSelectedPolicyId] = useState('');
+  const [selectedType, setSelectedType] = useState(initialTemplate?.templateId || 'executive');
+  const [selectedFormat, setSelectedFormat] = useState(initialTemplate?.format || 'PDF');
+  const [includedModules, setIncludedModules] = useState([
+    'trust_score',
+    'category_pillars',
+    'red_flags',
+    'user_actions',
+  ]);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [progressStep, setProgressStep] = useState(0);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (initialTemplate) {
+      if (initialTemplate.templateId) setSelectedType(initialTemplate.templateId);
+      if (initialTemplate.format) setSelectedFormat(initialTemplate.format);
+    }
+  }, [initialTemplate]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const loadPolicies = async () => {
+      setLoadingPolicies(true);
+      setError('');
+      try {
+        const res = await getPolicies();
+        const analyzed = (res?.data?.policies || []).filter((p) => p.overall_score !== null && p.overall_score !== undefined);
+        if (active) {
+          setPolicies(analyzed);
+          setSelectedPolicyId(analyzed[0]?.id || '');
+        }
+      } catch (err) {
+        if (active) {
+          setPolicies([]);
+          setError(err?.response?.data?.message || 'Failed to load analyzed policies.');
+        }
+      } finally {
+        if (active) setLoadingPolicies(false);
+      }
+    };
+    loadPolicies();
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -60,44 +98,69 @@ const GenerateReportModal = ({
     );
   };
 
-  const handleGenerate = () => {
-    setIsGenerating(true);
-    setProgressStep(1);
+  const handleGenerate = async () => {
+    if (!selectedPolicyId) {
+      setError('Please select an analyzed policy first.');
+      return;
+    }
 
-    setTimeout(() => setProgressStep(2), 500);
-    setTimeout(() => setProgressStep(3), 1000);
-    setTimeout(() => {
-      const svc = SERVICES.find((s) => s.id === selectedService) || SERVICES[0];
+    setIsGenerating(true);
+    setError('');
+
+    try {
+      const res = await generateReport(selectedPolicyId);
+      const apiReport = res?.data?.report;
+      if (!apiReport) {
+        throw new Error('Empty report response received from server.');
+      }
+
       const typeObj = REPORT_TYPES.find((t) => t.id === selectedType) || REPORT_TYPES[0];
+      const audit = apiReport.audit || {};
+      const policy = apiReport.policy || {};
+      const score = typeof audit.score === 'number' ? audit.score : parseFloat(audit.score) || 0;
+      const redFlagTexts = extractListTexts(audit.redFlags);
+      const positiveTexts = extractListTexts(audit.positiveFindings);
+      const recTexts = extractListTexts(audit.recommendations);
 
       const newReport = {
-        reportId: `rep-${Date.now().toString().slice(-4)}`,
-        title: `${svc.name} Custom ${typeObj.name}`,
+        id: apiReport.reportId,
+        reportId: apiReport.reportId,
+        title: `${policy.title || 'Policy'} — ${typeObj.name}`,
         type: selectedType,
-        serviceId: svc.id,
-        serviceName: svc.name,
-        serviceIcon: svc.icon,
-        generatedAt: new Date().toISOString(),
+        reportType: selectedType,
+        serviceId: policy.id,
+        serviceName: policy.title || 'Audited Policy',
+        serviceIcon: '📄',
+        generatedAt: apiReport.generatedAt || new Date().toISOString(),
+        generatedDate: apiReport.generatedAt ? new Date(apiReport.generatedAt).toLocaleDateString() : 'Just now',
         format: selectedFormat,
-        fileSize: selectedFormat === 'PDF' ? '2.1 MB' : selectedFormat === 'CSV' ? '650 KB' : '380 KB',
-        trustScore: svc.defaultScore,
-        riskLevel: svc.risk,
-        complianceBadges: ['GDPR: Verified', 'CCPA: Compliant', 'Custom Scope'],
-        summary: `Custom generated ${typeObj.name} for ${svc.name}. Evaluated ${includedModules.length} comprehensive privacy modules.`,
-        keyFindings: [
-          `Overall trust score calculated at ${svc.defaultScore}/10 (${svc.risk} Risk Profile).`,
-          `Audited key clauses against active user consent profile.`,
-          `Verified statutory opt-out requirements and disclosure timelines.`,
+        fileSize: `${Math.max(12, Math.round(JSON.stringify(apiReport).length / 1024))} KB`,
+        trustScore: score,
+        riskLevel: audit.riskLevel || 'Moderate',
+        complianceBadges: [
+          `Version v${policy.version || 1}.0`,
+          `Risk: ${audit.riskLevel || 'Moderate'}`,
+          `${(audit.evidence || []).length} Evidence Quotes`,
         ],
+        summary: audit.summary || 'No summary recorded for this policy analysis.',
+        pillars: audit.pillars || {},
+        evidence: audit.evidence || [],
+        redFlags: redFlagTexts,
+        positiveFindings: positiveTexts,
+        recommendations: recTexts,
+        keyFindings: redFlagTexts.length > 0 ? redFlagTexts : positiveTexts,
         sectionsCount: includedModules.length,
-        author: 'PrivyLens AI Custom Generator',
+        author: 'PrivyLens AI PostgreSQL Audit Engine',
+        downloadUrl: apiReport.reportUrl || '#',
       };
 
       onCreateReport(newReport);
-      setIsGenerating(false);
-      setProgressStep(0);
       onClose();
-    }, 1500);
+    } catch (err) {
+      setError(err?.response?.data?.message || err.message || 'Failed to generate report.');
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   return (
@@ -121,7 +184,7 @@ const GenerateReportModal = ({
                 Generate Privacy & Compliance Report
               </h2>
               <p className="text-xs text-text-secondary">
-                Configure scope, target service, and export format
+                Generate a report from your analyzed policies stored in PostgreSQL
               </p>
             </div>
           </div>
@@ -141,38 +204,69 @@ const GenerateReportModal = ({
           <div className="p-8 text-center space-y-4">
             <Loader2 className="w-10 h-10 text-primary animate-spin mx-auto" />
             <h3 className="text-base font-bold text-text-primary">
-              {progressStep === 1 && 'Ingesting Policy Snapshot...'}
-              {progressStep === 2 && 'Synthesizing Compliance Checklist...'}
-              {progressStep === 3 && 'Compiling Executive Report Export...'}
+              Compiling Audit Report from Database...
             </h3>
             <p className="text-xs text-text-secondary max-w-xs mx-auto">
-              Please wait while the PrivyLens AI engine parses verbatim legal clauses and calculates risk telemetry.
+              Fetching policy summary, risk scores, category findings, evidence, and recommendations.
             </p>
           </div>
         ) : (
           <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
-            {/* 1. Target Service */}
+            {error && (
+              <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {/* 1. Target Analyzed Policy */}
             <div className="space-y-2">
               <label className="text-xs font-bold uppercase tracking-wider text-text-tertiary">
-                1. Select Target Service
+                1. Select Analyzed Policy
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {SERVICES.map((svc) => (
-                  <button
-                    key={svc.id}
-                    type="button"
-                    onClick={() => setSelectedService(svc.id)}
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      selectedService === svc.id
-                        ? 'border-primary bg-primary/5 text-primary ring-1 ring-primary/20'
-                        : 'border-border bg-background hover:bg-background-hover text-text-secondary'
-                    }`}
+              {loadingPolicies ? (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-background border border-border text-xs text-text-secondary">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                  <span>Loading your analyzed policies...</span>
+                </div>
+              ) : policies.length === 0 ? (
+                <div className="p-4 rounded-xl bg-background border border-border text-center space-y-2">
+                  <p className="text-xs font-semibold text-text-primary">No analyzed policies found</p>
+                  <p className="text-[11px] text-text-secondary">
+                    Analyze a privacy policy first before generating a compliance report.
+                  </p>
+                  <Link
+                    to="/analyze"
+                    onClick={onClose}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-dark"
                   >
-                    <span className="text-base">{svc.icon}</span>
-                    <span className="text-xs font-bold truncate">{svc.name}</span>
-                  </button>
-                ))}
-              </div>
+                    Analyze a Policy
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {policies.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedPolicyId(p.id)}
+                      className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        selectedPolicyId === p.id
+                          ? 'border-primary bg-primary/5 text-primary ring-1 ring-primary/20'
+                          : 'border-border bg-background hover:bg-background-hover text-text-secondary'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Shield className="w-4 h-4 shrink-0 text-primary" />
+                        <span className="text-xs font-bold truncate text-text-primary">{p.title}</span>
+                      </div>
+                      <span className="text-[10px] font-mono font-bold shrink-0">
+                        {parseFloat(p.overall_score).toFixed(1)}/10
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 2. Report Type */}
@@ -273,7 +367,8 @@ const GenerateReportModal = ({
             <button
               type="button"
               onClick={handleGenerate}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-all shadow-sm cursor-pointer"
+              disabled={!selectedPolicyId || loadingPolicies}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-all shadow-sm cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4" />
               Generate Report

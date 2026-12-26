@@ -1,4 +1,5 @@
-import chromaClient from '../config/chroma.js';
+import chromaClient, { ensureChromaReady } from '../config/chroma.js';
+import env from '../config/env.js';
 import embeddingService from './embedding.service.js';
 import aiService from './ai.service.js';
 import policyVersionModel from '../models/policyVersion.model.js';
@@ -49,35 +50,36 @@ export const ragService = {
     const metadatas = chunks.map((c) => c.metadata);
     const ids = chunks.map((_, i) => `${policyId}_${versionId}_${i}`);
 
-    // Generate Embeddings
+    // Generate Embeddings (Gemini 768-dim)
     const embeddings = await embeddingService.getBatchEmbeddings(texts);
 
-    // Save into in-memory store for instantaneous local search
-    const policyChunks = texts.map((text, i) => ({
-      id: ids[i],
-      text,
-      metadata: metadatas[i],
-      embedding: embeddings[i],
-    }));
-    inMemoryVectorStore.set(policyId, policyChunks);
-
-    // Persist into ChromaDB if available
+    // Persist into ChromaDB (never silently fall back in production)
     try {
-      if (chromaClient) {
-        const collection = await chromaClient.getOrCreateCollection({
-          name: COLLECTION_NAME,
-        });
+      const client = await ensureChromaReady();
+      const collection = await client.getOrCreateCollection({
+        name: COLLECTION_NAME,
+      });
 
-        await collection.upsert({
-          ids,
-          embeddings,
-          metadatas,
-          documents: texts,
-        });
-        logger.info(`Successfully stored ${chunks.length} chunks in ChromaDB collection.`);
-      }
+      await collection.upsert({
+        ids,
+        embeddings,
+        metadatas,
+        documents: texts,
+      });
+      logger.info(`Successfully stored ${chunks.length} chunks in persistent ChromaDB collection "${COLLECTION_NAME}".`);
     } catch (chromaError) {
-      logger.warn(`ChromaDB indexing warning: ${chromaError.message}. Retaining in-memory vector cache.`);
+      if (env.nodeEnv === 'production' || process.env.ALLOW_IN_MEMORY_VECTORS !== 'true') {
+        logger.error(`ChromaDB persistent indexing failed: ${chromaError.message}`);
+        throw chromaError;
+      }
+      logger.warn(`ChromaDB indexing warning (${chromaError.message}). Using explicit dev ALLOW_IN_MEMORY_VECTORS cache.`);
+      const policyChunks = texts.map((text, i) => ({
+        id: ids[i],
+        text,
+        metadata: metadatas[i],
+        embedding: embeddings[i],
+      }));
+      inMemoryVectorStore.set(policyId, policyChunks);
     }
   },
 
@@ -85,33 +87,55 @@ export const ragService = {
   async searchRelevantChunks(policyId, query, topK = 4) {
     const queryEmbedding = await embeddingService.getEmbedding(query);
 
-    // Try ChromaDB first
+    // Query persistent ChromaDB first
     try {
-      if (chromaClient) {
-        const collection = await chromaClient.getCollection({ name: COLLECTION_NAME });
-        const results = await collection.query({
+      const client = await ensureChromaReady();
+      const collection = await client.getOrCreateCollection({ name: COLLECTION_NAME });
+      const results = await collection.query({
+        queryEmbeddings: [queryEmbedding],
+        nResults: topK,
+        where: { policyId: { $eq: policyId } },
+      });
+
+      if (results && results.documents?.[0]?.length > 0) {
+        return results.documents[0].map((doc, idx) => ({
+          content: doc,
+          section: results.metadatas[0][idx]?.section || 'General Terms',
+          distance: results.distances?.[0]?.[idx] || 0.1,
+          relevance: Math.round((1 - (results.distances?.[0]?.[idx] || 0.1)) * 100) / 100,
+        }));
+      }
+
+      // Re-hydrate from PostgreSQL into ChromaDB if policy hasn't been indexed yet
+      const version = await policyVersionModel.getLatestVersion(policyId);
+      if (version && version.extracted_text) {
+        await this.indexPolicy(policyId, version.id, version.extracted_text);
+        const retried = await collection.query({
           queryEmbeddings: [queryEmbedding],
           nResults: topK,
           where: { policyId: { $eq: policyId } },
         });
-
-        if (results && results.documents?.[0]?.length > 0) {
-          return results.documents[0].map((doc, idx) => ({
+        if (retried && retried.documents?.[0]?.length > 0) {
+          return retried.documents[0].map((doc, idx) => ({
             content: doc,
-            section: results.metadatas[0][idx]?.section || 'General Terms',
-            distance: results.distances?.[0]?.[idx] || 0.1,
-            relevance: Math.round((1 - (results.distances?.[0]?.[idx] || 0.1)) * 100) / 100,
+            section: retried.metadatas[0][idx]?.section || 'General Terms',
+            distance: retried.distances?.[0]?.[idx] || 0.1,
+            relevance: Math.round((1 - (retried.distances?.[0]?.[idx] || 0.1)) * 100) / 100,
           }));
         }
       }
+      return [];
     } catch (err) {
-      logger.debug(`ChromaDB query fallback: ${err.message}`);
+      if (env.nodeEnv === 'production' || process.env.ALLOW_IN_MEMORY_VECTORS !== 'true') {
+        logger.error(`ChromaDB persistent query failed: ${err.message}`);
+        throw err;
+      }
+      logger.warn(`ChromaDB query fallback (${err.message}). Using explicit dev ALLOW_IN_MEMORY_VECTORS cache.`);
     }
 
-    // In-Memory Cosine Similarity Fallback
+    // Explicit dev-only In-Memory Cosine Similarity Fallback
     const stored = inMemoryVectorStore.get(policyId);
     if (!stored || stored.length === 0) {
-      // Re-hydrate from DB text if needed
       const version = await policyVersionModel.getLatestVersion(policyId);
       if (version && version.extracted_text) {
         await this.indexPolicy(policyId, version.id, version.extracted_text);

@@ -36,10 +36,16 @@ export const userController = {
         await userModel.updateName(userId, name.trim());
       }
 
+      const existingUser = await userModel.findById(userId);
+      const mergedPreference = {
+        ...(existingUser?.privacy_preference || {}),
+        ...(privacyPreference || {}),
+      };
+
       const updatedProfile = await profileModel.upsert(userId, {
-        role: role || req.user.role || 'general',
-        deviceType: deviceType || req.user.device_type || 'personal',
-        privacyPreference: privacyPreference || req.user.privacy_preference || {},
+        role: role || existingUser?.role || req.user.role || 'general',
+        deviceType: deviceType || existingUser?.device_type || req.user.device_type || 'personal',
+        privacyPreference: mergedPreference,
       });
 
       const updatedUser = await userModel.findById(userId);
@@ -144,6 +150,82 @@ export const userController = {
             averageScore: parseFloat(avgScoreRes.rows[0].avg_score) || 0.0,
           },
         },
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  // GET /api/users/export
+  async exportData(req, res, next) {
+    try {
+      const userId = req.user.id;
+      const [user, settingsRes, policiesRes, alertsRes, reportsRes] = await Promise.all([
+        userModel.findById(userId),
+        pool.query('SELECT email_notifications, monitoring_notifications, theme, updated_at FROM user_settings WHERE user_id = $1;', [userId]),
+        pool.query(
+          `SELECT p.id, p.title, p.policy_url, p.monitoring_enabled, p.created_at, p.updated_at,
+                  pv.version_number, pa.overall_score, pa.risk_level
+           FROM policies p
+           LEFT JOIN policy_versions pv ON p.current_version_id = pv.id
+           LEFT JOIN policy_analysis pa ON pa.policy_version_id = pv.id
+           WHERE p.user_id = $1
+           ORDER BY p.updated_at DESC;`,
+          [userId]
+        ),
+        pool.query('SELECT id, policy_id, type, title, is_read, is_resolved, created_at FROM alerts WHERE user_id = $1 ORDER BY created_at DESC;', [userId]),
+        pool.query('SELECT id, policy_id, report_url, created_at FROM reports WHERE user_id = $1 ORDER BY created_at DESC;', [userId]),
+      ]);
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          archive: {
+            exportedAt: new Date().toISOString(),
+            user: {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              role: user.role,
+              privacyPreference: user.privacy_preference || {},
+            },
+            settings: settingsRes.rows[0] || {},
+            policies: policiesRes.rows,
+            alerts: alertsRes.rows,
+            reports: reportsRes.rows,
+          },
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  // DELETE /api/users/account
+  async deleteAccount(req, res, next) {
+    try {
+      const userId = req.user.id;
+      const { confirmText } = req.body || {};
+      if (confirmText !== 'DELETE') {
+        return res.status(400).json({
+          success: false,
+          message: 'Please type DELETE to confirm permanent account deletion.',
+          error: 'CONFIRMATION_REQUIRED',
+        });
+      }
+
+      const { rows } = await pool.query('DELETE FROM users WHERE id = $1 RETURNING id, email;', [userId]);
+      if (rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'User account not found.',
+          error: 'USER_NOT_FOUND',
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Account and all associated data permanently deleted.',
       });
     } catch (error) {
       next(error);

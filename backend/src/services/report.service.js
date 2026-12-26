@@ -52,9 +52,11 @@ export const reportService = {
           userRights: analysis.user_rights,
           security: analysis.security,
         },
-        redFlags: analysis.red_flags,
-        positiveFindings: analysis.positive_findings,
-        recommendations: analysis.recommendations,
+        redFlags: analysis.red_flags || [],
+        positiveFindings: analysis.positive_findings || [],
+        recommendations: analysis.recommendations || [],
+        categoryScores: analysis.category_scores || {},
+        evidence: analysis.evidence_records || [],
       },
     };
   },
@@ -71,6 +73,16 @@ export const reportService = {
       throw error;
     }
     return report;
+  },
+
+  async deleteReport(reportId, userId) {
+    const deleted = await reportModel.delete(reportId, userId);
+    if (!deleted) {
+      const error = new Error('Report not found or unauthorized.');
+      error.statusCode = 404;
+      throw error;
+    }
+    return deleted;
   },
 };
 

@@ -12,6 +12,12 @@ import {
 import { getPolicy } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import {
+  getRiskRatingInfo,
+  parseCategoryScores,
+  getInsightRiskBadge,
+} from '../utils/riskScore';
+import { formatPolicyDisplayTitle } from '../utils/policyTitle';
+import {
   PolicySummaryHeader,
   TrustRecommendationCard,
   BulletSummaryCard,
@@ -65,6 +71,9 @@ const PolicySummary = () => {
         }
 
         const catScores = p.category_scores || {};
+        const parsedScores = parseCategoryScores(catScores);
+        const overallScore = parseFloat(p.overall_score) || 0.0;
+        const ratingInfo = getRiskRatingInfo(overallScore, p.risk_level);
         const pe = p.persona_explanations || {};
         const personaKey = activePersona.toLowerCase();
         const activePersonaData = pe[personaKey] || pe.general || pe.student || {};
@@ -80,15 +89,15 @@ const PolicySummary = () => {
         };
 
         const execSynthesis = p.executive_synthesis || pe.executive_synthesis || {
-          verdict: p.risk_level === 'Low' ? 'Safe to Use' : p.risk_level === 'High' ? 'High Risk Profile' : 'Proceed with Caution',
+          verdict: ratingInfo.recommendationStatus,
           verdict_summary: p.summary || 'Evaluate personal data collection and third-party data broker sharing before agreeing.',
           data_processing_purpose: structuredSummary.purpose_of_data_use,
           third_party_scope: structuredSummary.data_sharing,
         };
 
         const recommendation = {
-          status: execSynthesis.verdict || (p.risk_level === 'Low' ? 'Safe to Use' : p.risk_level === 'High' ? 'High Risk Profile' : 'Proceed with Caution'),
-          type: (p.risk_level === 'Low' || execSynthesis.verdict === 'Safe to Use') ? 'success' : (p.risk_level === 'High' || execSynthesis.verdict === 'High Risk Profile') ? 'danger' : 'warning',
+          status: execSynthesis.verdict || ratingInfo.recommendationStatus,
+          type: ratingInfo.recommendationType,
           summary: execSynthesis.verdict_summary || p.summary || 'Evaluate personal data collection and third-party data broker sharing before agreeing.',
           purpose: execSynthesis.data_processing_purpose || structuredSummary.purpose_of_data_use,
           thirdPartyScope: execSynthesis.third_party_scope || structuredSummary.data_sharing,
@@ -100,7 +109,7 @@ const PolicySummary = () => {
           {
             id: 'collection',
             category: 'Data Collection',
-            risk: catScores.data_collection?.riskLevel?.toLowerCase() || 'medium',
+            risk: getInsightRiskBadge(parsedScores.collection, catScores.dataCollection?.riskLevel || catScores.data_collection?.riskLevel),
             summary: structuredSummary.data_collected || p.data_collection?.summary || 'Personal identifiers and usage telemetry audited.',
             details: (Array.isArray(p.data_collection?.collected_items) && p.data_collection.collected_items.length > 0)
               ? p.data_collection.collected_items
@@ -179,10 +188,11 @@ const PolicySummary = () => {
           },
         ];
 
+        const policyUrl = p.policy_url || p.website_url || '#';
         const viewPolicy = {
           id: p.id,
-          name: p.title || 'Audited Privacy Policy',
-          url: p.policy_url || p.website_url || '#',
+          name: formatPolicyDisplayTitle(p.title, policyUrl),
+          url: policyUrl,
           trustScore: parseFloat(p.overall_score) || 0.0,
           riskLevel: p.risk_level || 'Moderate',
           summary: p.summary || 'Privacy audit completed successfully.',
@@ -190,14 +200,7 @@ const PolicySummary = () => {
           executiveSynthesis: execSynthesis,
           recommendation,
           lastUpdated: p.updated_at ? new Date(p.updated_at).toLocaleDateString() : 'Recent',
-          scores: {
-            collection: catScores.data_collection?.score ?? 7.0,
-            sharing: catScores.data_sharing?.score ?? 6.5,
-            tracking: catScores.tracking_cookies?.score ?? 6.0,
-            retention: catScores.data_retention?.score ?? 7.5,
-            rights: catScores.user_rights?.score ?? 7.0,
-            security: catScores.security_encryption?.score ?? 8.5,
-          },
+          scores: parsedScores,
           redFlags: (p.red_flags || []).map((rf, i) =>
             typeof rf === 'string' ? { id: `rf-${i}`, text: rf, severity: 'high' } : rf
           ),
@@ -205,6 +208,14 @@ const PolicySummary = () => {
             typeof pf === 'string' ? { id: `pf-${i}`, text: pf } : pf
           ),
           recommendations: p.recommendations || [],
+          personaExplanations: p.persona_explanations || {},
+          dataCollection: p.data_collection,
+          dataSharing: p.data_sharing,
+          tracking: p.tracking,
+          retention: p.retention,
+          userRights: p.user_rights,
+          security: p.security,
+          evidenceRecords: p.evidence_records || [],
           personaExplanation: activePersonaData?.whatItMeansForYou || p.summary,
           keyInsights,
         };

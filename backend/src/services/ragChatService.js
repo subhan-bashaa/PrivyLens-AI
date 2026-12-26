@@ -11,7 +11,19 @@ export const ragChatService = {
     logger.info(`Running Grounded RAG Chat on policy: ${policyId} (Persona: ${normPersona}) for question: "${question}"`);
 
     // 1. Retrieve top matching policy chunks
-    const policyChunks = await ragService.searchRelevantChunks(policyId, question, 4);
+    let policyChunks = [];
+    try {
+      policyChunks = await ragService.searchRelevantChunks(policyId, question, 4);
+    } catch (retrievalErr) {
+      logger.error(`RAG vector retrieval unavailable: ${retrievalErr.message}`);
+      return {
+        answer: `Unable to retrieve policy evidence because persistent vector storage is unavailable (${retrievalErr.message}).`,
+        evidence: [],
+        references: [],
+        persona: normPersona,
+        vectorStoreUnavailable: true,
+      };
+    }
 
     // 2. Retrieve relevant authoritative references
     const statutoryRefs = await referenceRetrievalService.searchReferences(question, 2);

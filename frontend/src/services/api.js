@@ -1,6 +1,8 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api');
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -75,15 +77,36 @@ export const getUserStats = async () => {
   return res.data;
 };
 
+export const getUserSettings = async () => {
+  const res = await apiClient.get('/users/settings');
+  return res.data;
+};
+
+export const updateUserSettings = async (settings) => {
+  const res = await apiClient.put('/users/settings', settings);
+  return res.data;
+};
+
+export const exportUserArchive = async () => {
+  const res = await apiClient.get('/users/export');
+  return res.data;
+};
+
+export const deleteUserAccount = async (confirmText) => {
+  const res = await apiClient.delete('/users/account', { data: { confirmText } });
+  return res.data;
+};
+
 /** Policy Analysis Endpoints */
 export const analyzePolicy = async (input) => {
-  const res = await apiClient.post('/policies/analyze', input);
+  const res = await apiClient.post('/policies/analyze', input, { timeout: 120000 });
   return res.data;
 };
 
 export const uploadPolicyPdf = async (formData) => {
   const res = await apiClient.post('/policies/upload-pdf', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000,
   });
   return res.data;
 };
@@ -145,14 +168,44 @@ export const getMonitoredPolicies = async () => {
   return res.data;
 };
 
+export const checkPolicyMonitoring = async (policyId, simulate = false) => {
+  const res = await apiClient.post(
+    `/monitoring/${policyId}/check`,
+    { simulateChange: simulate },
+    { timeout: 120000 }
+  );
+  return res.data;
+};
+
+export const clearSimulatedMonitoring = async (policyId = null) => {
+  const url = policyId ? `/monitoring/simulations?policyId=${policyId}` : '/monitoring/simulations';
+  const res = await apiClient.delete(url);
+  return res.data;
+};
+
 /** Alerts Endpoints */
 export const getAlerts = async () => {
   const res = await apiClient.get('/alerts');
   return res.data;
 };
 
-export const markAlertAsRead = async (alertId) => {
-  const res = await apiClient.patch(`/alerts/${alertId}/read`);
+export const markAlertAsRead = async (alertId, isRead = true) => {
+  const res = await apiClient.patch(`/alerts/${alertId}/read`, { isRead });
+  return res.data;
+};
+
+export const markAllAlertsAsRead = async () => {
+  const res = await apiClient.patch('/alerts/read-all');
+  return res.data;
+};
+
+export const resolveAlert = async (alertId, isResolved = true) => {
+  const res = await apiClient.patch(`/alerts/${alertId}/resolve`, { isResolved });
+  return res.data;
+};
+
+export const clearResolvedAlerts = async () => {
+  const res = await apiClient.delete('/alerts/resolved');
   return res.data;
 };
 
@@ -164,6 +217,43 @@ export const getReports = async () => {
 
 export const generateReport = async (policyId) => {
   const res = await apiClient.post(`/reports/${policyId}`);
+  return res.data;
+};
+
+export const deleteReport = async (reportId) => {
+  const res = await apiClient.delete(`/reports/${reportId}`);
+  return res.data;
+};
+
+/** Bookmarks Endpoints */
+export const getBookmarks = async () => {
+  const res = await apiClient.get('/bookmarks');
+  return res.data;
+};
+
+export const createBookmark = async ({ policyId, title, url }) => {
+  const res = await apiClient.post('/bookmarks', { policyId, title, url });
+  return res.data;
+};
+
+export const deleteBookmark = async (idOrPolicyId) => {
+  const res = await apiClient.delete(`/bookmarks/${idOrPolicyId}`);
+  return res.data;
+};
+
+/** Support Tickets Endpoints */
+export const getSupportTickets = async () => {
+  const res = await apiClient.get('/support/tickets');
+  return res.data;
+};
+
+export const createSupportTicket = async ({ subject, description, category, priority }) => {
+  const res = await apiClient.post('/support/tickets', {
+    subject,
+    description,
+    category,
+    priority,
+  });
   return res.data;
 };
 

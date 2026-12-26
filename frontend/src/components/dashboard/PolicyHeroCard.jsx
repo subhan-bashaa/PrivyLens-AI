@@ -12,22 +12,89 @@ import {
   Bell,
   Sparkles,
   ChevronRight,
+  RefreshCw,
+  GitCompare,
+  Zap,
 } from 'lucide-react';
 import ScoreGauge from './ScoreGauge';
+import { enableMonitoring, disableMonitoring, checkPolicyMonitoring } from '../../services/api';
+import { exportPolicyReportFromApi } from '../../utils/reportExport';
 
 const PolicyHeroCard = ({ policy }) => {
-  const [isMonitoring, setIsMonitoring] = useState(policy?.monitoringActive ?? true);
+  const [isMonitoring, setIsMonitoring] = useState(policy?.monitoringActive ?? false);
   const [downloading, setDownloading] = useState(false);
+  const [exportFormat, setExportFormat] = useState('PDF');
+  const [exportFeedback, setExportFeedback] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [driftFeedback, setDriftFeedback] = useState(null);
 
   if (!policy) return null;
 
-  const handleDownloadReport = () => {
-    setDownloading(true);
-    setTimeout(() => {
-      setDownloading(false);
-      alert(`Report for ${policy.name} (${policy.version}) has been generated!`);
-    }, 1000);
+  const handleToggleMonitoring = async () => {
+    const nextState = !isMonitoring;
+    setIsMonitoring(nextState);
+    try {
+      if (nextState) {
+        await enableMonitoring(policy.id);
+      } else {
+        await disableMonitoring(policy.id);
+      }
+    } catch (e) {
+      setIsMonitoring(!nextState);
+    }
   };
+
+  const handleTestMonitoring = async (simulate = false) => {
+    if (checking) return;
+    setChecking(true);
+    setDriftFeedback(null);
+    try {
+      const res = await checkPolicyMonitoring(policy.id, simulate);
+      const data = res?.data;
+      if (data?.changed) {
+        setDriftFeedback({
+          type: 'drift',
+          message: data.aiSummary || data.message || `Drift detected! New Version v${data.newVersion}.0 created.`,
+        });
+      } else {
+        setDriftFeedback({
+          type: 'clean',
+          message: data?.message || 'Policy content verified: No modifications detected since last audit.',
+        });
+      }
+    } catch (err) {
+      setDriftFeedback({
+        type: 'error',
+        message: err.response?.data?.message || err.message || 'Could not verify policy URL.',
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleDownloadReport = async () => {
+    if (downloading || !policy?.id) return;
+    setDownloading(true);
+    setExportFeedback(null);
+    try {
+      const result = await exportPolicyReportFromApi(policy.id, exportFormat);
+      setExportFeedback({
+        type: 'success',
+        message: `Exported ${result.filename} from saved audit data.`,
+      });
+    } catch (err) {
+      setExportFeedback({
+        type: 'error',
+        message: err?.response?.data?.message || err.message || 'Failed to generate report.',
+      });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const cleanPolicyName = (policy.name || 'Privacy Policy')
+    .replace(/privacy policy$/i, '')
+    .trim();
 
   const recStatusColors = {
     success: 'bg-success-light border-success/30 text-success-dark',
@@ -47,7 +114,7 @@ const PolicyHeroCard = ({ policy }) => {
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h2 className="text-xl font-bold text-text-primary">
-                {policy.name} Privacy Policy
+                {cleanPolicyName ? `${cleanPolicyName} Privacy Policy` : 'Audited Privacy Policy'}
               </h2>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
                 {policy.version}
@@ -86,7 +153,7 @@ const PolicyHeroCard = ({ policy }) => {
           </div>
           <button
             type="button"
-            onClick={() => setIsMonitoring(!isMonitoring)}
+            onClick={handleToggleMonitoring}
             className={`
               relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent 
               transition-colors duration-200 ease-in-out focus:outline-none ml-2
@@ -106,6 +173,35 @@ const PolicyHeroCard = ({ policy }) => {
           </button>
         </div>
       </div>
+
+      {/* Test Drift Alert Feedback Banner */}
+      {driftFeedback && (
+        <div
+          className={`mt-4 p-3.5 rounded-xl border text-xs flex items-center justify-between gap-2 animate-fade-in ${
+            driftFeedback.type === 'drift'
+              ? 'bg-danger/10 border-danger/30 text-danger-dark'
+              : driftFeedback.type === 'error'
+              ? 'bg-warning/10 border-warning/30 text-warning-dark'
+              : 'bg-primary/10 border-primary/30 text-text-primary'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {driftFeedback.type === 'drift' ? (
+              <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
+            )}
+            <span>{driftFeedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDriftFeedback(null)}
+            className="text-text-tertiary hover:text-text-primary text-xs font-bold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Main Content Grid: Score + AI Recommendation + Action Bar */}
       <div className="pt-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
@@ -134,41 +230,88 @@ const PolicyHeroCard = ({ policy }) => {
                   </span>
                 </div>
                 <p className="text-sm font-medium leading-relaxed">
-                  {policy.recommendation?.summary}
+                  {policy.recommendation?.summary || policy.summary}
                 </p>
               </div>
             </div>
           </div>
 
           {/* Action Buttons Row */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2.5 pt-2">
             <Link
               to={`/policy/${policy.id}/summary`}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-primary hover:bg-primary-dark rounded-xl shadow-sm hover:shadow-md transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-primary hover:bg-primary-dark rounded-xl shadow-sm hover:shadow transition-all cursor-pointer"
             >
               <FileText className="w-4 h-4" />
               View Full AI Summary
-              <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+              <ChevronRight className="w-3.5 h-3.5" />
             </Link>
 
             <Link
               to={`/policy/${policy.id}/details`}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-text-primary bg-card border border-border hover:bg-card-hover rounded-xl transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-text-primary bg-card border border-border hover:bg-card-hover rounded-xl transition-all cursor-pointer"
             >
               <MessageSquare className="w-4 h-4 text-primary" />
               Ask AI Assistant
             </Link>
 
+            {/* Test Monitoring Now Button on Hero Card */}
             <button
               type="button"
-              onClick={handleDownloadReport}
-              disabled={downloading}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-text-secondary hover:text-text-primary bg-card border border-border hover:bg-card-hover rounded-xl transition-all cursor-pointer ml-auto"
+              onClick={() => handleTestMonitoring(false)}
+              disabled={checking}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 rounded-xl transition-all cursor-pointer disabled:opacity-50"
+              title="Test monitoring sweep now"
             >
-              <Download className="w-4 h-4" />
-              {downloading ? 'Exporting...' : 'Export PDF Report'}
+              <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+              {checking ? 'Checking URL...' : 'Test Monitoring Now'}
             </button>
+
+            {/* Version Comparison Button */}
+            <Link
+              to={`/policy/${policy.id}/compare`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-text-secondary hover:text-text-primary bg-card border border-border hover:bg-card-hover rounded-xl transition-all cursor-pointer"
+              title="Compare with previous versions"
+            >
+              <GitCompare className="w-3.5 h-3.5 text-secondary" />
+              Version History
+            </Link>
+
+            <div className="flex items-center gap-1.5 ml-auto">
+              <select
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value)}
+                disabled={downloading}
+                aria-label="Report export format"
+                className="px-2 py-2 text-xs font-medium text-text-secondary bg-card border border-border rounded-xl focus:outline-none focus:border-primary"
+              >
+                <option value="PDF">TXT/Brief</option>
+                <option value="JSON">JSON</option>
+                <option value="CSV">CSV</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleDownloadReport}
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-text-secondary hover:text-text-primary bg-card border border-border hover:bg-card-hover rounded-xl transition-all cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                {downloading ? 'Exporting...' : 'Export Report'}
+              </button>
+            </div>
           </div>
+
+          {exportFeedback && (
+            <div
+              className={`mt-2 px-3 py-2 rounded-xl text-xs font-medium border ${
+                exportFeedback.type === 'success'
+                  ? 'bg-success-light/60 border-success/30 text-success-dark'
+                  : 'bg-danger-light/60 border-danger/30 text-danger-dark'
+              }`}
+            >
+              {exportFeedback.message}
+            </div>
+          )}
         </div>
       </div>
     </div>

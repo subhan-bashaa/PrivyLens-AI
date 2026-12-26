@@ -1,7 +1,13 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, BellOff, CheckCircle, RotateCcw, Loader2 } from 'lucide-react';
-import { getAlerts, markAlertAsRead } from '../services/api';
+import { ChevronRight, BellOff, CheckCircle, RotateCcw, Loader2, AlertTriangle, X } from 'lucide-react';
+import {
+  getAlerts,
+  markAlertAsRead,
+  markAllAlertsAsRead,
+  resolveAlert,
+  clearResolvedAlerts,
+} from '../services/api';
 import {
   AlertsHeader,
   AlertsStatsBar,
@@ -10,38 +16,55 @@ import {
   AlertDetailModal,
 } from '../components/alerts';
 
+const notifyAlertsUpdated = () => {
+  window.dispatchEvent(new Event('privylens:alerts-updated'));
+};
+
 const Alerts = () => {
   // Master alerts list state
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const fetchAlerts = useCallback(async () => {
+    setLoading(true);
+    setErrorMessage('');
+    try {
+      const res = await getAlerts();
+      const raw = res?.data?.alerts || [];
+      const formatted = raw.map((a) => ({
+        id: a.id,
+        alertId: a.id,
+        policyId: a.policy_id,
+        title: a.title,
+        policyName: a.policy_title || 'Monitored Policy',
+        serviceName: a.policy_title || 'Web Service',
+        serviceIcon: a.type === 'simulated_drift' ? '🧪' : '🛡️',
+        description: (a.message || '').replace(/Impact:\s*\[object Object\]/gi, 'Impact: Review recommended'),
+        severity: (a.severity || (a.type === 'policy_drift' ? 'high' : 'medium')).toLowerCase(),
+        type: a.type || 'policy_drift',
+        timestamp: a.created_at || new Date().toISOString(),
+        isRead: Boolean(a.is_read),
+        isResolved: Boolean(a.is_resolved),
+        actionLink: a.policy_id
+          ? a.type === 'policy_drift'
+            ? `/policy/${a.policy_id}/compare`
+            : `/policy/${a.policy_id}/details`
+          : null,
+        actionLabel: a.type === 'policy_drift' ? 'Compare Versions' : 'Inspect Policy',
+      }));
+      setAlerts(formatted);
+    } catch (err) {
+      setErrorMessage(err?.response?.data?.message || 'Failed to load alerts from the database.');
+      setAlerts([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchAlerts = async () => {
-      setLoading(true);
-      try {
-        const res = await getAlerts();
-        const raw = res?.data?.alerts || [];
-        const formatted = raw.map((a) => ({
-          id: a.id,
-          title: a.title,
-          policyName: a.policy_title || 'Monitored Policy',
-          serviceName: a.policy_title || 'Web Service',
-          description: a.message,
-          severity: (a.severity || 'medium').toLowerCase(),
-          type: a.type || 'drift',
-          timestamp: a.created_at ? new Date(a.created_at).toLocaleString() : 'Recently',
-          isRead: Boolean(a.is_read),
-          isResolved: Boolean(a.is_resolved),
-        }));
-        setAlerts(formatted);
-      } catch (err) {
-        setAlerts([]);
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchAlerts();
-  }, []);
+  }, [fetchAlerts]);
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -121,53 +144,102 @@ const Alerts = () => {
     });
   }, [alerts, searchQuery, selectedType, selectedSeverity, selectedStatus]);
 
-  // Actions
-  const handleToggleRead = useCallback((alertId) => {
-    setAlerts((prev) =>
-      prev.map((a) => {
-        if (a.alertId === alertId) {
-          const updated = { ...a, isRead: !a.isRead };
-          return updated;
-        }
-        return a;
-      })
-    );
+  // Actions (persisted in PostgreSQL)
+  const handleToggleRead = useCallback(async (alertId) => {
+    const target = alerts.find((a) => a.alertId === alertId);
+    if (!target) return;
+    const nextRead = !target.isRead;
+    setErrorMessage('');
 
-    // Also update modal alert if open
+    // Optimistic update
+    setAlerts((prev) =>
+      prev.map((a) => (a.alertId === alertId ? { ...a, isRead: nextRead } : a))
+    );
     setSelectedAlertForModal((prev) =>
-      prev && prev.alertId === alertId ? { ...prev, isRead: !prev.isRead } : prev
+      prev && prev.alertId === alertId ? { ...prev, isRead: nextRead } : prev
     );
-  }, []);
 
-  const handleToggleResolved = useCallback((alertId) => {
+    try {
+      await markAlertAsRead(alertId, nextRead);
+      notifyAlertsUpdated();
+    } catch (err) {
+      // Revert on failure
+      setAlerts((prev) =>
+        prev.map((a) => (a.alertId === alertId ? { ...a, isRead: target.isRead } : a))
+      );
+      setSelectedAlertForModal((prev) =>
+        prev && prev.alertId === alertId ? { ...prev, isRead: target.isRead } : prev
+      );
+      setErrorMessage(err?.response?.data?.message || 'Failed to update alert read status.');
+    }
+  }, [alerts]);
+
+  const handleToggleResolved = useCallback(async (alertId) => {
+    const target = alerts.find((a) => a.alertId === alertId);
+    if (!target) return;
+    const nextResolved = !target.isResolved;
+    const nextRead = nextResolved ? true : target.isRead;
+    setErrorMessage('');
+
+    // Optimistic update
     setAlerts((prev) =>
-      prev.map((a) => {
-        if (a.alertId === alertId) {
-          const updated = { ...a, isResolved: !a.isResolved, isRead: true };
-          return updated;
-        }
-        return a;
-      })
+      prev.map((a) =>
+        a.alertId === alertId ? { ...a, isResolved: nextResolved, isRead: nextRead } : a
+      )
     );
-
-    // Also update modal alert if open
     setSelectedAlertForModal((prev) =>
       prev && prev.alertId === alertId
-        ? { ...prev, isResolved: !prev.isResolved, isRead: true }
+        ? { ...prev, isResolved: nextResolved, isRead: nextRead }
         : prev
     );
-  }, []);
 
-  const handleMarkAllRead = useCallback(() => {
+    try {
+      await resolveAlert(alertId, nextResolved);
+      notifyAlertsUpdated();
+    } catch (err) {
+      // Revert on failure
+      setAlerts((prev) =>
+        prev.map((a) =>
+          a.alertId === alertId ? { ...a, isResolved: target.isResolved, isRead: target.isRead } : a
+        )
+      );
+      setSelectedAlertForModal((prev) =>
+        prev && prev.alertId === alertId
+          ? { ...prev, isResolved: target.isResolved, isRead: target.isRead }
+          : prev
+      );
+      setErrorMessage(err?.response?.data?.message || 'Failed to update alert resolved status.');
+    }
+  }, [alerts]);
+
+  const handleMarkAllRead = useCallback(async () => {
+    const prevAlerts = alerts;
+    setErrorMessage('');
     setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
-  }, []);
+    try {
+      await markAllAlertsAsRead();
+      notifyAlertsUpdated();
+    } catch (err) {
+      setAlerts(prevAlerts);
+      setErrorMessage(err?.response?.data?.message || 'Failed to mark all alerts as read.');
+    }
+  }, [alerts]);
 
-  const handleClearResolved = useCallback(() => {
+  const handleClearResolved = useCallback(async () => {
+    const prevAlerts = alerts;
+    setErrorMessage('');
     setAlerts((prev) => prev.filter((a) => !a.isResolved));
     if (selectedAlertForModal?.isResolved) {
       setSelectedAlertForModal(null);
     }
-  }, [selectedAlertForModal]);
+    try {
+      await clearResolvedAlerts();
+      notifyAlertsUpdated();
+    } catch (err) {
+      setAlerts(prevAlerts);
+      setErrorMessage(err?.response?.data?.message || 'Failed to clear resolved alerts.');
+    }
+  }, [alerts, selectedAlertForModal]);
 
   const handleResetFilters = useCallback(() => {
     setSearchQuery('');
@@ -216,8 +288,30 @@ const Alerts = () => {
         totalCount={alerts.length}
       />
 
-      {/* 4. Alert Cards List / Empty State */}
-      {filteredAlerts.length > 0 ? (
+      {/* Error Banner */}
+      {errorMessage && (
+        <div className="bg-danger/10 border border-danger/30 text-danger rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage('')}
+            className="p-1 hover:bg-danger/10 rounded-lg cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 4. Alert Cards List / Loading / Empty State */}
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-16 space-y-3">
+          <Loader2 className="w-8 h-8 text-primary animate-spin" />
+          <p className="text-xs font-semibold text-text-secondary">Loading alerts...</p>
+        </div>
+      ) : filteredAlerts.length > 0 ? (
         <div className="space-y-3.5">
           {filteredAlerts.map((alert) => (
             <AlertCard

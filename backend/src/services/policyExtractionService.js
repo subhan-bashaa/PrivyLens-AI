@@ -18,6 +18,95 @@ const INTERNAL_PROTOCOLS = [
   'view-source:',
 ];
 
+const GENERIC_POLICY_TITLES_RE = /^(privacy\s*(policy|notice|statement)?|terms\s*(and|&)\s*conditions|terms\s*of\s*(service|use)|legal\s*(notice|policy)?|cookie\s*(policy|notice)|data\s*protection(\s*policy)?)$/i;
+const IGNORED_SUBDOMAINS = new Set([
+  'www', 'legal', 'privacy', 'policies', 'policy', 'terms', 'tos',
+  'support', 'help', 'docs', 'accounts', 'account', 'app', 'm', 'privacycenter',
+]);
+
+function extractBrandFromHostname(targetUrl) {
+  if (!targetUrl) return '';
+  try {
+    const host = new URL(targetUrl).hostname.toLowerCase();
+    const parts = host.split('.').filter(Boolean);
+    if (parts.length === 0) return '';
+    const tldPattern = /^(com|org|net|edu|gov|io|ai|me|co|uk|in|au|de|fr|ca|us|eu|app|dev|xyz|info|biz)$/i;
+    const meaningful = parts.filter((p, idx) => {
+      if (IGNORED_SUBDOMAINS.has(p)) return false;
+      if (idx === parts.length - 1) return false;
+      if (idx === parts.length - 2 && tldPattern.test(p) && parts.length >= 3) return false;
+      return true;
+    });
+    const raw = meaningful[meaningful.length - 1] || parts[0];
+    return raw.replace(/[-_]+/g, ' ').trim();
+  } catch {
+    return '';
+  }
+}
+
+function findExactBrandCasing(brandSlug, ...sources) {
+  if (!brandSlug) return '';
+  const escaped = brandSlug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\b(${escaped})\\b`, 'i');
+  for (const src of sources) {
+    if (!src) continue;
+    const m = String(src).match(re);
+    if (m && m[1]) return m[1];
+  }
+  return brandSlug
+    .split(' ')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function cleanPageTitleBrand(pageTitle) {
+  if (!pageTitle) return '';
+  let cleaned = pageTitle
+    .replace(/\b(privacy\s*(policy|notice|statement)|terms\s*(and|&)\s*conditions|terms\s*of\s*(service|use)|legal\s*(center|notice)?)\b/gi, '')
+    .replace(/[|\-–—:•]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length > 45 || GENERIC_POLICY_TITLES_RE.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
+export function resolvePolicyTitle({ url, h1 = '', pageTitle = '', siteName = '', extractedText = '' }) {
+  const cleanH1 = String(h1 || '').replace(/\s+/g, ' ').trim();
+  const cleanSite = String(siteName || '').replace(/\s+/g, ' ').trim();
+  const isTerms = /\bterms\s*(and|&)\s*conditions|\bterms\s*of\s*(service|use)/i.test(`${cleanH1} ${pageTitle} ${url || ''}`) &&
+    !/\bprivacy\b/i.test(`${cleanH1} ${url || ''}`);
+  const docSuffix = isTerms ? 'Terms & Conditions' : 'Privacy Policy';
+
+  if (cleanH1 && !GENERIC_POLICY_TITLES_RE.test(cleanH1) && cleanH1.length <= 80 && /\b(privacy|terms)\b/i.test(cleanH1)) {
+    return cleanH1;
+  }
+
+  const domainSlug = extractBrandFromHostname(url);
+  const titleBrand = cleanPageTitleBrand(pageTitle);
+  const siteBrand = cleanSite && !GENERIC_POLICY_TITLES_RE.test(cleanSite) ? cleanSite : '';
+
+  let companyName = '';
+  if (siteBrand && domainSlug && siteBrand.toLowerCase().includes(domainSlug.toLowerCase())) {
+    companyName = siteBrand;
+  } else if (titleBrand && domainSlug && titleBrand.toLowerCase().includes(domainSlug.toLowerCase())) {
+    companyName = findExactBrandCasing(domainSlug, titleBrand, siteBrand, extractedText.slice(0, 2000));
+  } else if (domainSlug) {
+    companyName = findExactBrandCasing(domainSlug, siteBrand, pageTitle, extractedText.slice(0, 2500));
+  } else if (siteBrand) {
+    companyName = siteBrand;
+  } else if (titleBrand) {
+    companyName = titleBrand;
+  }
+
+  if (!companyName || GENERIC_POLICY_TITLES_RE.test(companyName)) {
+    return isTerms ? 'Website Terms & Conditions' : 'Website Privacy Policy';
+  }
+
+  return `${companyName} ${docSuffix}`.substring(0, 150);
+}
+
 export const policyExtractionService = {
   // 1. Detect if target is a browser system utility page
   isBrowserInternalPage(url) {
@@ -126,15 +215,19 @@ export const policyExtractionService = {
     }
 
     let fullText = '';
-    let title = 'Privacy Policy';
+    let title = 'Website Privacy Policy';
     let hasCookieBanner = false;
 
     if (html && typeof html === 'string') {
       const $ = cheerio.load(html);
 
-      // Extract title
-      title = $('h1').first().text().trim() || $('title').text().trim() || 'Privacy Policy';
-      title = title.replace(/\s+/g, ' ').substring(0, 150);
+      // Extract title signals from H1, <title>, and site metadata
+      const h1Text = $('h1').first().text().trim();
+      const pageTitleText = $('title').text().trim();
+      const siteName =
+        $('meta[property="og:site_name"]').attr('content') ||
+        $('meta[name="application-name"]').attr('content') ||
+        '';
 
       // Check for cookie consent signals
       const cookieElements = $('[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i]');
@@ -161,6 +254,15 @@ export const policyExtractionService = {
       });
 
       fullText = blocks.join('\n\n');
+      title = resolvePolicyTitle({
+        url: targetUrl,
+        h1: h1Text,
+        pageTitle: pageTitleText,
+        siteName,
+        extractedText: fullText,
+      });
+    } else {
+      title = resolvePolicyTitle({ url: targetUrl });
     }
 
     // Check if live scraping yielded sufficient readable text

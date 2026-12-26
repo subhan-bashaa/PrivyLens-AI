@@ -24,6 +24,6 @@ router.get('/:id/summary', policyController.getSummary);
 router.get('/:id/details', policyController.getDetails);
 router.get('/:id/versions', policyController.getVersions);
 router.get('/:id/compare', policyController.compare);
-router.delete('/:id', policyController.delete);
+router.delete('/:id', requireAuth, policyController.delete);
 
 export default router;

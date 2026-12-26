@@ -1,9 +1,8 @@
-import { SlidersHorizontal, Bell, KeyRound, AlertOctagon } from 'lucide-react';
+import { SlidersHorizontal, Bell, AlertOctagon } from 'lucide-react';
 
 const TABS = [
   { id: 'general', label: 'General', icon: SlidersHorizontal },
   { id: 'notifications', label: 'Notifications & Alerts', icon: Bell },
-  { id: 'api', label: 'API & Integrations', icon: KeyRound },
   { id: 'danger', label: 'Data & Privacy Zone', icon: AlertOctagon },
 ];
 

@@ -14,7 +14,7 @@ const FILTER_TABS = [
   { key: 'paused', label: 'Paused', icon: Pause },
 ];
 
-const MonitoredPoliciesGrid = ({ policies, onToggleStatus, onChangeFrequency }) => {
+const MonitoredPoliciesGrid = ({ policies, onToggleStatus, onChangeFrequency, onTestMonitoring }) => {
   const [activeTab, setActiveTab] = useState('all');
 
   const filteredPolicies = policies.filter((p) => {
@@ -91,6 +91,7 @@ const MonitoredPoliciesGrid = ({ policies, onToggleStatus, onChangeFrequency }) 
                 policy={policy}
                 onToggleStatus={onToggleStatus}
                 onChangeFrequency={onChangeFrequency}
+                onTestMonitoring={onTestMonitoring}
               />
             </div>
           ))}

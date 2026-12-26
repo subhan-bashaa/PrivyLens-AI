@@ -12,9 +12,18 @@ import {
   Globe,
   Loader2,
   Sparkles,
+  RefreshCw,
+  GitCompare,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getPolicies, getMonitoredPolicies } from '../services/api';
+import { getPolicies, getMonitoredPolicies, getAlerts, clearSimulatedMonitoring } from '../services/api';
+import {
+  getRiskLevelFromScore,
+  getRiskRatingInfo,
+  parseCategoryScores,
+  getInsightRiskBadge,
+} from '../utils/riskScore';
+import { formatPolicyDisplayTitle } from '../utils/policyTitle';
 import {
   PolicyHeroCard,
   KeyInsightsGrid,
@@ -27,6 +36,8 @@ import {
 const Dashboard = () => {
   const { user } = useAuth();
   const [policies, setPolicies] = useState([]);
+  const [monitoredCount, setMonitoredCount] = useState(0);
+  const [recentAlerts, setRecentAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Dynamic greeting based on time of day
@@ -43,37 +54,60 @@ const Dashboard = () => {
     const fetchDashboardData = async () => {
       setLoading(true);
       try {
-        const res = await getPolicies();
-        const rawPolicies = res?.data?.policies || [];
+        const [policiesRes, monRes, alertsRes] = await Promise.allSettled([
+          getPolicies(),
+          getMonitoredPolicies(),
+          getAlerts(),
+        ]);
+
+        const rawPolicies = policiesRes.status === 'fulfilled' ? policiesRes.value?.data?.policies || [] : [];
+        const rawMonitored = monRes.status === 'fulfilled' ? monRes.value?.data?.monitoredPolicies || [] : [];
+        const rawAlerts = alertsRes.status === 'fulfilled' ? alertsRes.value?.data?.alerts || alertsRes.value?.data || [] : [];
+
+        // Count monitored policies
+        const activeMonCount = rawMonitored.filter((m) => m.enabled).length;
+        setMonitoredCount(activeMonCount);
+
+        // Separate unresolved real drift alerts from [TEST / SIMULATED] drift alerts
+        const allAlerts = Array.isArray(rawAlerts) ? rawAlerts : [];
+        const driftAlerts = allAlerts.filter(
+          (a) => !a.is_resolved && (a.type === 'policy_drift' || a.type === 'simulated_drift')
+        );
+        setRecentAlerts(driftAlerts);
 
         // Format to UI view models
         const formatted = rawPolicies.map((p) => {
-          const score = parseFloat(p.overall_score) || 0.0;
+          const parsedScore =
+            p.overall_score !== null && p.overall_score !== undefined
+              ? parseFloat(p.overall_score)
+              : NaN;
+          const hasValidScore = Number.isFinite(parsedScore) && parsedScore > 0;
+          const score = hasValidScore ? parsedScore : null;
           const catScores = p.category_scores || {};
+          const parsedScores = parseCategoryScores(catScores);
+          const ratingInfo = getRiskRatingInfo(score, p.risk_level);
+          const isMonitored = rawMonitored.some((m) => m.policy_id === p.id && m.enabled) || Boolean(p.monitoring_enabled);
+          const policyUrl = p.policy_url || p.website_url || '#';
+
           return {
             id: p.id,
-            name: p.title || 'Audited Web Policy',
+            name: formatPolicyDisplayTitle(p.title, policyUrl, p.summary),
             category: p.source_type === 'pdf' ? 'PDF Document' : 'Web Service',
-            url: p.policy_url || p.website_url || '#',
+            url: policyUrl,
             version: p.version_number ? `v${p.version_number}.0` : 'v1.0',
             trustScore: score,
-            riskLevel: p.risk_level || (score >= 7 ? 'Low' : score >= 4 ? 'Moderate' : 'High'),
+            riskLevel: hasValidScore ? (p.risk_level || getRiskLevelFromScore(score)) : 'Unavailable',
             lastAnalyzed: p.updated_at ? new Date(p.updated_at).toLocaleDateString() : 'Just now',
-            monitoringActive: Boolean(p.monitoring_enabled),
-            summary: p.summary || 'Privacy audit completed.',
-            scores: {
-              collection: catScores.data_collection?.score ?? 7.0,
-              sharing: catScores.data_sharing?.score ?? 6.5,
-              tracking: catScores.tracking_cookies?.score ?? 6.0,
-              retention: catScores.data_retention?.score ?? 7.5,
-              rights: catScores.user_rights?.score ?? 7.0,
-              security: catScores.security_encryption?.score ?? 8.5,
-            },
+            monitoringActive: isMonitored,
+            summary: hasValidScore
+              ? (p.summary || 'Analysis summary unavailable.')
+              : 'Analysis unavailable — the previous audit did not complete.',
+            scores: parsedScores,
             keyInsights: [
               {
                 id: 'collection',
                 category: 'Data Collection',
-                risk: catScores.data_collection?.riskLevel?.toLowerCase() || 'medium',
+                risk: getInsightRiskBadge(parsedScores.collection, catScores.dataCollection?.riskLevel || catScores.data_collection?.riskLevel),
                 summary: p.data_collection?.summary || 'Scope of gathered data audited.',
                 details: ['Personal Identifiers', 'Hardware Telemetry'],
                 iconName: 'Database',
@@ -81,7 +115,7 @@ const Dashboard = () => {
               {
                 id: 'sharing',
                 category: 'Third-Party Sharing',
-                risk: catScores.data_sharing?.riskLevel?.toLowerCase() || 'medium',
+                risk: getInsightRiskBadge(parsedScores.sharing, catScores.dataSharing?.riskLevel || catScores.data_sharing?.riskLevel),
                 summary: p.data_sharing?.summary || 'Third-party disclosures analyzed.',
                 details: ['Service Vendors', 'Affiliates'],
                 iconName: 'Share2',
@@ -89,7 +123,7 @@ const Dashboard = () => {
               {
                 id: 'tracking',
                 category: 'Cookies & Telemetry',
-                risk: catScores.tracking_cookies?.riskLevel?.toLowerCase() || 'medium',
+                risk: getInsightRiskBadge(parsedScores.tracking, catScores.tracking?.riskLevel || catScores.tracking_cookies?.riskLevel),
                 summary: p.tracking?.summary || 'Tracking technologies examined.',
                 details: ['Persistent Identifiers', 'Analytics Tags'],
                 iconName: 'Cookie',
@@ -97,7 +131,7 @@ const Dashboard = () => {
               {
                 id: 'retention',
                 category: 'Data Retention',
-                risk: catScores.data_retention?.riskLevel?.toLowerCase() || 'medium',
+                risk: getInsightRiskBadge(parsedScores.retention, catScores.retention?.riskLevel || catScores.data_retention?.riskLevel),
                 summary: p.retention?.summary || 'Storage lifecycle evaluated.',
                 details: ['Lifecycle duration', 'Archive schedule'],
                 iconName: 'Clock',
@@ -105,7 +139,7 @@ const Dashboard = () => {
               {
                 id: 'rights',
                 category: 'User Rights',
-                risk: catScores.user_rights?.riskLevel?.toLowerCase() || 'low',
+                risk: getInsightRiskBadge(parsedScores.rights, catScores.userRights?.riskLevel || catScores.user_rights?.riskLevel),
                 summary: p.user_rights?.summary || 'Statutory DPDP rights assessed.',
                 details: ['Access & Erasure', 'Grievance redressal'],
                 iconName: 'UserCheck',
@@ -113,7 +147,7 @@ const Dashboard = () => {
               {
                 id: 'security',
                 category: 'Security & Encryption',
-                risk: catScores.security_encryption?.riskLevel?.toLowerCase() || 'low',
+                risk: getInsightRiskBadge(parsedScores.security, catScores.security?.riskLevel || catScores.security_encryption?.riskLevel),
                 summary: p.security?.summary || 'Cryptographic standards verified.',
                 details: ['TLS Encryption', 'Access Controls'],
                 iconName: 'Lock',
@@ -126,8 +160,8 @@ const Dashboard = () => {
               typeof pf === 'string' ? { id: `pf-${i}`, text: pf } : pf
             ),
             recommendation: {
-              status: score >= 7 ? 'Safe to Use' : score >= 4 ? 'Proceed with Caution' : 'High Privacy Risk',
-              type: score >= 7 ? 'success' : score >= 4 ? 'warning' : 'danger',
+              status: ratingInfo.recommendationStatus,
+              type: ratingInfo.recommendationType,
             },
           };
         });
@@ -143,10 +177,13 @@ const Dashboard = () => {
     fetchDashboardData();
   }, []);
 
-  const totalMonitored = policies.filter((p) => p.monitoringActive).length;
+  const totalMonitored = monitoredCount || policies.filter((p) => p.monitoringActive).length;
+  const scoredPolicies = policies.filter((p) => p.trustScore > 0);
   const avgScore =
-    policies.length > 0
-      ? (policies.reduce((sum, p) => sum + p.trustScore, 0) / policies.length).toFixed(1)
+    scoredPolicies.length > 0
+      ? (scoredPolicies.reduce((sum, p) => sum + p.trustScore, 0) / scoredPolicies.length).toFixed(1)
+      : policies[0]?.trustScore > 0
+      ? policies[0].trustScore.toFixed(1)
       : '--';
   const highRiskCount = policies.filter((p) => (p.riskLevel || '').toLowerCase() === 'high').length;
 
@@ -176,23 +213,28 @@ const Dashboard = () => {
 
       {/* Quick Overview Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-card rounded-2xl border border-border p-5 flex items-center justify-between shadow-sm">
+        <Link
+          to="/monitoring"
+          className="bg-card rounded-2xl border border-border p-5 flex items-center justify-between shadow-sm hover:border-primary/40 transition-colors cursor-pointer group"
+        >
           <div>
-            <p className="text-xs font-medium text-text-tertiary">Monitored Policies</p>
+            <p className="text-xs font-medium text-text-tertiary group-hover:text-primary transition-colors">
+              Monitored Policies
+            </p>
             <p className="text-2xl font-bold text-text-primary mt-1">{totalMonitored}</p>
             <p className="text-[11px] text-success font-medium mt-1 flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
               {totalMonitored > 0 ? 'Active automated diffing' : 'No active watches'}
             </p>
           </div>
-          <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+          <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center group-hover:scale-105 transition-transform">
             <Shield className="w-5 h-5" />
           </div>
-        </div>
+        </Link>
 
         <div className="bg-card rounded-2xl border border-border p-5 flex items-center justify-between shadow-sm">
           <div>
-            <p className="text-xs font-medium text-text-tertiary">Average Trust Score</p>
+            <p className="text-xs font-medium text-text-tertiary">Average Risk Score</p>
             <p className="text-2xl font-bold text-text-primary mt-1">{avgScore}</p>
             <p className="text-[11px] text-text-tertiary font-medium mt-1 flex items-center gap-1">
               {policies.length > 0 ? `Across ${policies.length} audited policies` : 'Awaiting first audit'}
@@ -229,6 +271,80 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      {/* Policy Drift Alert Banner (Real vs TEST / SIMULATED) */}
+      {recentAlerts.length > 0 && (() => {
+        const latestAlert = recentAlerts[0];
+        const isSimulated = latestAlert.type === 'simulated_drift';
+        return (
+          <div
+            className={`${
+              isSimulated ? 'bg-warning/10 border-warning/30' : 'bg-danger/10 border-danger/30'
+            } border rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-fade-in shadow-sm`}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-9 h-9 rounded-xl ${
+                  isSimulated ? 'bg-warning/20' : 'bg-danger/20'
+                } flex items-center justify-center shrink-0 mt-0.5`}
+              >
+                <AlertTriangle className={`w-5 h-5 ${isSimulated ? 'text-warning' : 'text-danger'}`} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                      isSimulated ? 'bg-warning text-slate-900' : 'bg-danger text-white'
+                    }`}
+                  >
+                    {isSimulated ? 'TEST / SIMULATED' : 'Policy Change Detected'}
+                  </span>
+                  <span className="text-xs text-text-tertiary">
+                    {new Date(latestAlert.created_at).toLocaleDateString()}
+                  </span>
+                </div>
+                <h4 className="text-sm font-bold text-text-primary mt-1">
+                  {latestAlert.title}
+                </h4>
+                <p className="text-xs text-text-secondary mt-0.5 line-clamp-2">
+                  {latestAlert.message}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              {isSimulated ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearSimulatedMonitoring();
+                    setRecentAlerts((prev) => prev.filter((a) => a.type !== 'simulated_drift'));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-warning text-slate-900 text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer shadow-sm"
+                >
+                  Clear Test Data
+                </button>
+              ) : (
+                latestAlert.policy_id && (
+                  <Link
+                    to={`/policy/${latestAlert.policy_id}/compare`}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-danger text-white text-xs font-bold hover:bg-danger-dark transition-colors shadow-sm"
+                  >
+                    <GitCompare className="w-3.5 h-3.5" />
+                    Compare Versions
+                  </Link>
+                )
+              )}
+              <Link
+                to="/monitoring"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-card border border-border text-xs font-semibold text-text-primary hover:bg-card-hover transition-colors"
+              >
+                All Alerts ({recentAlerts.length})
+              </Link>
+            </div>
+          </div>
+        );
+      })()}
 
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 space-y-3">

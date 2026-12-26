@@ -1,223 +1,304 @@
 import { useState } from 'react';
-import {
-  Sparkles,
-  ShieldAlert,
-  ShieldCheck,
-  AlertTriangle,
-  HelpCircle,
-  Eye,
-  Database,
-  Share2,
-  Clock,
-  UserCheck,
-  CheckCircle2,
-  ArrowRight,
-  Info,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react';
+import { Sparkles, ShieldCheck } from 'lucide-react';
 
 const PERSONAS = [
   {
     id: 'student',
     label: 'Student',
     icon: '🎓',
-    tagline: 'Focus on EdTech data, campus location tracking, and device telemetry',
+    tagline: 'Focus on personal data collection, tracking, sharing, and student rights',
     color: 'emerald',
   },
   {
     id: 'parent',
     label: 'Parent',
     icon: '👨‍👩‍👧',
-    tagline: 'Focus on DPDP Sec 9, child profiling, targeted ads to minors & consent',
+    tagline: 'Focus on children’s data, age provisions, and parental controls when disclosed',
     color: 'teal',
   },
   {
     id: 'employee',
     label: 'Employee',
     icon: '💼',
-    tagline: 'Focus on workplace monitoring, BYOD surveillance & employer access',
+    tagline: 'Focus on workplace data processing and account visibility when disclosed',
     color: 'cyan',
   },
   {
     id: 'business',
     label: 'Business User',
     icon: '🏢',
-    tagline: 'Focus on vendor liability, DPA terms, and DPDP/NIST enterprise controls',
+    tagline: 'Focus on business data processing, vendor sharing, and security safeguards',
     color: 'blue',
   },
   {
     id: 'general',
     label: 'General Consumer',
     icon: '👤',
-    tagline: 'Plain language checks on ad cookies, data brokers & erasure rights',
+    tagline: 'Plain-language summary of disclosed collection, sharing, retention, and rights',
     color: 'indigo',
   },
 ];
 
-// Helper to generate rich persona answers if not already pre-calculated by backend
-function buildPersonaInsights(personaId, policy) {
+const NOT_DISCLOSED = 'Not disclosed in the analyzed policy.';
+
+function ensureSentence(text) {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  const capped = s.charAt(0).toUpperCase() + s.slice(1);
+  return /[.!?]$/.test(capped) ? capped : `${capped}.`;
+}
+
+function pickDisclosedText(primary, listFallback) {
+  if (typeof primary === 'string' && primary.trim() && !/unspecified|insufficient/i.test(primary)) {
+    return primary.trim();
+  }
+  if (Array.isArray(listFallback) && listFallback.length > 0) {
+    return listFallback.join(', ');
+  }
+  return NOT_DISCLOSED;
+}
+
+// Evidence-grounded persona insights: never invent campus, student loan, or ad practices absent from policy data
+export function buildPersonaInsights(personaId, policy = {}) {
   const norm = (personaId || 'student').toLowerCase();
   const pe = policy.personaExplanations || policy.persona_explanations || {};
-  const stored = pe[norm] || pe.general || pe.student;
+  const stored = pe[norm];
 
   const title = policy.name || policy.title || 'This service';
   const risk = (policy.riskLevel || 'Moderate').toLowerCase();
-  const collected = policy.structuredSummary?.data_collected || 'Personal identifiers, contact info, and device telemetry';
-  const sharing = policy.structuredSummary?.data_sharing || 'Authorized third-party service providers';
-  const tracking = policy.structuredSummary?.tracking?.summary || 'Cookies, web beacons, and mobile telemetry identifiers';
-  const retention = policy.structuredSummary?.data_retention || 'Stored as needed to provide online platform services';
-  const rights = policy.structuredSummary?.user_rights || 'Right to access, data correction, and consent withdrawal';
+  const structured = policy.structuredSummary || {};
+
+  const collected = pickDisclosedText(
+    structured.data_collected || policy.dataCollection?.summary,
+    policy.dataCollection?.collected_items
+  );
+  const purpose = pickDisclosedText(structured.purpose_of_data_use || policy.executiveSynthesis?.data_processing_purpose);
+  const sharing = pickDisclosedText(
+    structured.data_sharing || policy.dataSharing?.summary,
+    policy.dataSharing?.sharing_recipients
+  );
+  const trackingMethods = policy.tracking?.methods || [];
+  const tracking = pickDisclosedText(
+    policy.tracking?.summary,
+    trackingMethods
+  );
+  const retention = pickDisclosedText(
+    structured.data_retention || policy.retention?.duration_statement || policy.retention?.summary,
+    policy.retention?.policies
+  );
+  const rights = pickDisclosedText(
+    structured.user_rights || policy.userRights?.summary,
+    policy.userRights?.rights_list
+  );
+
+  const allCorpus = `${collected} ${sharing} ${tracking} ${retention} ${rights} ${purpose} ${policy.summary || ''} ${title}`;
+  const UNSUPPORTED_STUDENT_RE = /\b(campus|study\s+habits?|student\s+loans?|data\s+brokers?|retained\s+indefinitely|indefinite\s+retention|college\s+communication|assignments)\b/i;
+
+  function detectServiceContext(corpus) {
+    const text = String(corpus || '').toLowerCase();
+    if (/\b(music|audio|stream|playlist|podcast|listening)\b/.test(text)) {
+      return { kind: 'streaming', label: 'a music and audio streaming service' };
+    }
+    if (/\b(messag|chat|voice\s+call|video\s+call|contacts)/i.test(text)) {
+      return { kind: 'messaging', label: 'a messaging and communication service' };
+    }
+    if (/\b(email|mail|vpn|drive|calendar|encrypted)\b/.test(text)) {
+      return { kind: 'productivity', label: 'a privacy-focused email and cloud service' };
+    }
+    if (/\b(database|cloud|developer|api|cluster|sdk)\b/.test(text)) {
+      return { kind: 'cloud', label: 'a cloud and developer platform' };
+    }
+    if (/\b(photo|video|social|post|feed|reel|follower)\b/.test(text)) {
+      return { kind: 'social', label: 'a social media and content-sharing platform' };
+    }
+    return { kind: 'general', label: 'this online service' };
+  }
+
+  const serviceCtx = detectServiceContext(allCorpus);
+  const ROLE_PREFIX_RE = /^As (a|an) (student|parent|employee|business user|everyday user)\b/i;
 
   if (stored && stored.whatItMeansForYou && stored.personaQuestions) {
-    return {
-      whatItMeans: stored.whatItMeansForYou,
-      verdict: stored.recommendationStatus || (risk === 'high' ? 'High Risk Action Required' : risk === 'low' ? 'Safe to Use' : 'Proceed with Caution'),
-      questions: {
-        doesItTrackMe: stored.personaQuestions.doesItTrackMe || `${title} monitors interactions via cookies and device signals.`,
-        whatDoesItCollect: stored.personaQuestions.whatDoesItCollect || collected,
-        whyDoesItCollect: stored.personaQuestions.whyDoesItCollect || policy.structuredSummary?.purpose_of_data_use || 'Service optimization and security.',
-        whoReceivesIt: stored.personaQuestions.whoReceivesIt || sharing,
-        howLongKept: stored.personaQuestions.howLongKept || retention,
-        whatRightsDoIHave: stored.personaQuestions.whatRightsDoIHave || rights,
-      },
-      concerns: stored.personaQuestions.biggestConcerns || ['Third-party service sharing', 'Telemetry analytics'],
-      actionSteps: stored.personaQuestions.whatShouldIDo || [
-        'Review account privacy settings and toggle off personalized tracking.',
-        'Use privacy-friendly browser settings to block third-party cookies.',
-        'Exercise data erasure rights under DPDP Act when terminating usage.',
-      ],
-    };
+    const storedText = `${stored.whatItMeansForYou} ${JSON.stringify(stored.personaQuestions)}`;
+    const hasUngroundedStudentClaims =
+      norm === 'student' &&
+      UNSUPPORTED_STUDENT_RE.test(storedText) &&
+      !UNSUPPORTED_STUDENT_RE.test(allCorpus);
+    const hasRoleOpening = ROLE_PREFIX_RE.test(stored.whatItMeansForYou.trim());
+
+    if (!hasUngroundedStudentClaims && hasRoleOpening && stored.whatItMeansForYou.trim()) {
+      const storedConcerns = Array.isArray(stored.personaQuestions.biggestConcerns)
+        ? stored.personaQuestions.biggestConcerns.filter(
+            (c) => c && !/no specific persona-related concern/i.test(String(c))
+          )
+        : [];
+      return {
+        summary: stored.whatItMeansForYou,
+        whatItMeans: stored.whatItMeansForYou,
+        notDisclosed: Array.isArray(stored.notDisclosed) ? stored.notDisclosed.join('; ') : '',
+        verdict:
+          stored.recommendationStatus ||
+          (risk.includes('high')
+            ? 'High Risk Action Required'
+            : risk === 'low'
+            ? 'Low Privacy Risk'
+            : 'Proceed with Caution'),
+        questions: {
+          doesItTrackMe: stored.personaQuestions.doesItTrackMe || tracking,
+          whatDoesItCollect: stored.personaQuestions.whatDoesItCollect || collected,
+          whyDoesItCollect: stored.personaQuestions.whyDoesItCollect || purpose,
+          whoReceivesIt: stored.personaQuestions.whoReceivesIt || sharing,
+          howLongKept: stored.personaQuestions.howLongKept || retention,
+          whatRightsDoIHave: stored.personaQuestions.whatRightsDoIHave || rights,
+        },
+        concerns: storedConcerns,
+        hasEvidenceBackedConcerns: storedConcerns.length > 0,
+        actionSteps:
+          Array.isArray(stored.personaQuestions.whatShouldIDo) && stored.personaQuestions.whatShouldIDo.length > 0
+            ? stored.personaQuestions.whatShouldIDo
+            : policy.recommendations?.length > 0
+            ? policy.recommendations
+            : ['Review the disclosed privacy settings and user rights above before using this service.'],
+      };
+    }
   }
 
-  // Dynamic tailoring based on persona type
-  switch (norm) {
-    case 'student':
-      return {
-        whatItMeans: `As a student, using ${title} exposes your device identifiers, IP location, and app usage patterns. If you access ${title} around college or home, background telemetry can reveal routines and study locations. Third-party ad trackers may build behavioral profiles used for student loans or targeted promotions.`,
-        verdict: risk === 'high' ? 'High Risk for Students' : risk === 'low' ? 'Student Friendly' : 'Use Caution on Campus Networks',
-        questions: {
-          doesItTrackMe: `Yes. ${title} traces your IP address, device model, and active browsing session. If location access is enabled, it records where you log in.`,
-          whatDoesItCollect: `${collected}. In addition, device telemetry and social graph interactions are logged.`,
-          whyDoesItCollect: 'To operate platform features, personalize promotional content, and deliver targeted ads.',
-          whoReceivesIt: `${sharing}. Advertising partners and cloud infrastructure providers receive anonymized and pseudonymized telemetry.`,
-          howLongKept: `${retention}. Backups may hold records longer unless an explicit deletion request is sent.`,
-          whatRightsDoIHave: `${rights}. You can request full export or deletion of your student activity profile.`,
-        },
-        concerns: [
-          'Campus & home location logging via device telemetry',
-          'Targeted commercial profiling based on interaction history',
-          'Automated data sharing with analytics and ad brokers',
-        ],
-        actionSteps: [
-          'Turn off precise location permissions in your phone/browser settings for this app.',
-          'Reject non-essential advertising and analytics cookies upon visiting.',
-          'Avoid linking your primary university email to consumer social platforms.',
-        ],
-      };
+  // Grounded derivation from actual analyzed redFlags (with evidence/section when available)
+  const redFlagConcerns = (policy.redFlags || [])
+    .map((rf) => {
+      if (typeof rf === 'string') return rf;
+      const t = rf.title || rf.factor || 'Disclosed Concern';
+      const d = rf.description || rf.text || '';
+      const ev = rf.evidence || rf.clause_quote ? ` [Evidence: "${String(rf.evidence || rf.clause_quote).slice(0, 80)}..."]` : '';
+      return `${d ? `${t}: ${d}` : t}${ev}`;
+    })
+    .filter(Boolean)
+    .slice(0, 3);
 
-    case 'parent':
-      return {
-        whatItMeans: `As a parent, your primary priority is shielding children from behavioral profiling and unmonitored location tracking. Under Section 9 of the DPDP Act 2023, platforms must obtain verifiable parental consent before processing minors' personal data and cannot engage in tracking or targeted ads directed at children.`,
-        verdict: risk === 'high' ? 'Parental Warning: High Minor Exposure' : risk === 'low' ? 'Family-Safe Privacy Standards' : 'Requires Parental Supervision',
-        questions: {
-          doesItTrackMe: `${title} logs device identifiers and cookies. Check whether minor accounts can disable targeted ad profiling.`,
-          whatDoesItCollect: `${collected}. May include photos, messages, and contact lists if permission is granted.`,
-          whyDoesItCollect: 'Core application delivery, fraud detection, and engagement algorithms.',
-          whoReceivesIt: `${sharing}. Ensure vendors do not repurpose family data for commercial marketing.`,
-          howLongKept: `${retention}. Statutory standards require rapid deletion upon parental request.`,
-          whatRightsDoIHave: `Verifiable parental withdrawal of consent, immediate profile purging, and access to child data records under DPDP Act 2023.`,
-        },
-        concerns: [
-          'Potential tracking and behavioral profiling of underage family members',
-          'Third-party analytics SDKs collecting minor device telemetry',
-          'Lack of prominent one-click parental consent revocation',
-        ],
-        actionSteps: [
-          'Audit the app’s account settings and toggle off personalized ads and public profile discovery.',
-          'Review device permissions: disable camera, microphone, and location access when idle.',
-          'Submit a formal data deletion request if your child stops using the service.',
-        ],
-      };
+  const hasChildSignals = /\b(child|children|minor|parent|parental|under\s*(13|16|18)|family)\b/i.test(allCorpus);
+  const hasWorkplaceSignals = /\b(employer|workplace|organization|administrator|enterprise|corporate)\b/i.test(allCorpus);
+  const hasBusinessSignals = /\b(business|vendor|processor|sub-?processor|enterprise|commercial|dpa|sla)\b/i.test(allCorpus);
 
-    case 'employee':
-      return {
-        whatItMeans: `As an employee, using ${title} on workplace hardware or Bring-Your-Own-Device (BYOD) phones may lead to telemetry overlap between personal browsing and enterprise activity. Review whether employer administrators or service sub-processors have visibility into your communications or logs.`,
-        verdict: risk === 'high' ? 'Workplace Risk: High Activity Logging' : risk === 'low' ? 'Safe for Workplace Use' : 'Review BYOD & Employer Policies',
-        questions: {
-          doesItTrackMe: `Yes. IP addresses, session duration, and device hardware specifications are recorded.`,
-          whatDoesItCollect: `${collected}. Work email addresses and domain-level network logs may be captured.`,
-          whyDoesItCollect: 'Account administration, corporate compliance, and platform operations.',
-          whoReceivesIt: `${sharing}. Sub-processors and cloud service vendors manage infrastructure.`,
-          howLongKept: `${retention}. Corporate agreements may mandate multi-year audit log preservation.`,
-          whatRightsDoIHave: `Standard access and rectification. If operated under an enterprise contract, employer policies govern final deletion.`,
-        },
-        concerns: [
-          'Workplace activity logs shared across cloud sub-processors',
-          'Telemetry bleed between personal and corporate BYOD accounts',
-          'Post-employment data retention in disaster-recovery backups',
-        ],
-        actionSteps: [
-          'Keep personal accounts strictly separated from corporate email addresses.',
-          'Do not use workplace Wi-Fi or VPNs for sensitive personal account interactions.',
-          'Consult your organization’s Data Protection Officer (DPO) regarding vendor risk.',
-        ],
-      };
-
-    case 'business':
-      return {
-        whatItMeans: `As a business stakeholder, ${title}'s policy must be evaluated against enterprise liability, Data Processing Agreements (DPAs), and statutory standards (DPDP Act 2023 & NIST Privacy Framework). Cross-border data flows and vendor sub-processor transparency are critical risk factors.`,
-        verdict: risk === 'high' ? 'High Vendor Liability Risk' : risk === 'low' ? 'Enterprise Compliance Ready' : 'DPA & Vendor Safeguards Required',
-        questions: {
-          doesItTrackMe: `Platform utilizes session analytics and operational telemetry across API endpoints.`,
-          whatDoesItCollect: `${collected}. Business user details, payment records, and contract metadata.`,
-          whyDoesItCollect: 'Contractual fulfillment, service billing, and security incident investigations.',
-          whoReceivesIt: `${sharing}. Sub-processors operating cloud infrastructure and payment gateways.`,
-          howLongKept: `${retention}. Financial and tax records retained per statutory limitation periods.`,
-          whatRightsDoIHave: `Enterprise right to audit, data portability in open formats, and guaranteed breach notification SLAs.`,
-        },
-        concerns: [
-          'Vague sub-processor notification and liability indemnity clauses',
-          'Potential cross-border data transfer without contractual safeguards',
-          'Lack of specified security incident notification turnaround time',
-        ],
-        actionSteps: [
-          'Execute a formalized Data Processing Agreement (DPA) before sharing customer data.',
-          'Require annual SOC 2 Type II or ISO 27001 third-party audit reports from the vendor.',
-          'Verify that data encryption in transit (TLS 1.3) and at rest (AES-256) are contractually guaranteed.',
-        ],
-      };
-
-    case 'general':
-    default:
-      return {
-        whatItMeans: `For everyday browsing, ${title} collects baseline personal identifiers and tracks your digital footprint using cookies and device beacons. Before agreeing to these terms, understand whether your data is monetized or shared with third-party advertising brokers.`,
-        verdict: risk === 'high' ? 'Proceed with Extreme Caution' : risk === 'low' ? 'Generally Safe to Use' : 'Proceed with Caution',
-        questions: {
-          doesItTrackMe: `Yes. Cookies and tracking pixels track page views, clicks, and session metrics.`,
-          whatDoesItCollect: `${collected}.`,
-          whyDoesItCollect: 'Providing services, personalizing content, and running ad campaigns.',
-          whoReceivesIt: `${sharing}. Third-party marketing networks and technology service vendors.`,
-          howLongKept: `${retention}.`,
-          whatRightsDoIHave: `${rights}. You can request a copy of your records or permanently delete your account.`,
-        },
-        concerns: [
-          'Third-party commercial ad profiling without clear opt-out links',
-          'Retention of telemetry logs after account inactivity',
-          'Broad rights granted to platform for policy updates without direct notice',
-        ],
-        actionSteps: [
-          'Adjust privacy preferences inside the application to reject targeted ads.',
-          'Clear cookies and cache regularly or browse in a privacy-focused browser.',
-          'Delete your profile and revoke third-party permissions when no longer using the app.',
-        ],
-      };
+  let personaConcerns = redFlagConcerns;
+  if (norm === 'parent' && !hasChildSignals) {
+    personaConcerns = redFlagConcerns.filter((c) => /\b(child|minor|parent|age|family)\b/i.test(c));
+  } else if (norm === 'employee' && !hasWorkplaceSignals) {
+    personaConcerns = redFlagConcerns.filter((c) => /\b(employer|workplace|organization|administrator|enterprise)\b/i.test(c));
   }
+
+  const hasEvidenceBackedConcerns = personaConcerns.length > 0;
+
+  const hasRealContent = (val) =>
+    typeof val === 'string' &&
+    val.trim().length > 0 &&
+    val !== NOT_DISCLOSED &&
+    !/^(not disclosed|unspecified|insufficient|none)/i.test(val.trim());
+
+  const hasTrackingEvidence =
+    (Array.isArray(policy.tracking?.methods) && policy.tracking.methods.length > 0) ||
+    hasRealContent(policy.tracking?.summary);
+  const hasRightsEvidence =
+    (Array.isArray(policy.userRights?.rights_list) && policy.userRights.rights_list.length > 0) ||
+    hasRealContent(structured.user_rights || policy.userRights?.summary);
+
+  const disclosedItems = [];
+  if (hasRealContent(collected)) disclosedItems.push('data collection');
+  if (hasRealContent(sharing)) disclosedItems.push('data sharing');
+  if (hasRealContent(retention)) disclosedItems.push('retention information');
+  if (hasTrackingEvidence) disclosedItems.push('tracking practices');
+  if (hasRightsEvidence) disclosedItems.push('user rights');
+
+  const undisclosedItems = [];
+  if (!hasTrackingEvidence) undisclosedItems.push('tracking / cookie specifics');
+  if (!hasRealContent(retention) || /as needed|active account/i.test(retention)) {
+    undisclosedItems.push('exact numeric retention timelines');
+  }
+  if (!hasRealContent(sharing)) {
+    undisclosedItems.push('third-party sharing recipients');
+  } else if (!/\b(advertis|broker|named|vendor|partner)\b/i.test(sharing)) {
+    undisclosedItems.push('specific external third-party provider names');
+  }
+  if (!hasRightsEvidence) undisclosedItems.push('explicit user rights details');
+  if (norm === 'parent' && !hasChildSignals) undisclosedItems.push("children's data, age thresholds, and parental controls");
+  if (norm === 'employee' && !hasWorkplaceSignals) undisclosedItems.push('workplace monitoring and employer account access');
+  if (norm === 'business' && !hasBusinessSignals) undisclosedItems.push('business-specific DPA, SLA, and enterprise contractual terms');
+
+  const disclosedLine = disclosedItems.length > 0 ? disclosedItems.join(', ') : 'none clearly identified';
+  const undisclosedLine = undisclosedItems.length > 0 ? undisclosedItems.join(', ') : 'none identified from the evaluated pillars';
+  const notDisclosedSummary = `Explicitly disclosed: ${disclosedLine}. Not disclosed: ${undisclosedLine}.`;
+
+  const hasNotableDisclosures =
+    sharing !== NOT_DISCLOSED || tracking !== NOT_DISCLOSED || collected !== NOT_DISCLOSED;
+
+  const baseVerdict = hasEvidenceBackedConcerns
+    ? risk.includes('high')
+      ? 'High Risk — Review Disclosed Concerns'
+      : 'Proceed with Caution — Review Disclosed Concerns'
+    : risk.includes('high')
+    ? 'High Risk — Review Disclosed Practices'
+    : hasNotableDisclosures
+    ? 'Review Disclosed Data-Sharing & Collection Practices'
+    : 'No Specific Persona-Related Concern Identified';
+
+  const firstSentence = (text) => {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    // Avoid splitting on common abbreviations like "e.g.", "i.e.", "Inc.", "etc."
+    const protectedText = clean
+      .replace(/\be\.g\./gi, 'e_g_')
+      .replace(/\bi\.e\./gi, 'i_e_')
+      .replace(/\betc\./gi, 'etc_')
+      .replace(/\bInc\./g, 'Inc_');
+    const m = protectedText.match(/^[^.!?]+[.!?]/);
+    const raw = m ? m[0].trim() : `${protectedText.replace(/[.!?]+$/, '')}.`;
+    return raw
+      .replace(/e_g_/g, 'e.g.')
+      .replace(/i_e_/g, 'i.e.')
+      .replace(/etc_/g, 'etc.')
+      .replace(/Inc_/g, 'Inc.');
+  };
+
+  const collectedSentence = hasRealContent(collected)
+    ? firstSentence(collected)
+    : 'Account and service data collection details are not specified.';
+  const sharingSentence = hasRealContent(sharing)
+    ? firstSentence(sharing)
+    : 'External third-party sharing recipients are not disclosed.';
+  const retentionSentence = hasRealContent(retention)
+    ? firstSentence(retention)
+    : 'Specific data retention duration is not disclosed.';
+
+  const isMessaging = serviceCtx.kind === 'messaging';
+  const studentExample = isMessaging
+    ? ' (for example, if you happen to use it for study-group chats)'
+    : '';
+
+  const conciseSummaries = {
+    student: `As a student using ${title} (${serviceCtx.label}), your account is governed by standard consumer terms, while student- or education-specific protections are not disclosed in the analyzed policy. Disclosed facts: ${collectedSentence} ${sharingSentence} Potential implication: your personal account activity${studentExample} falls under these same collection and sharing terms. General privacy advice (outside the policy): review your profile visibility and account privacy settings.`,
+    parent: hasChildSignals
+      ? `As a parent evaluating ${title} (${serviceCtx.label}) for your family, note that the policy includes age or family-related references. Disclosed facts: ${collectedSentence} ${sharingSentence} Potential implication: any minor or shared family device using this service is subject to these disclosed account and sharing rules. General family advice (outside the policy): confirm minimum age eligibility, restrict contact-discovery settings, and review deletion controls.`
+      : `As a parent evaluating ${title} (${serviceCtx.label}) for your family, the policy discloses: ${collectedSentence} ${sharingSentence} However, specific children's data rules, age thresholds, and parental consent controls are not disclosed in the analyzed policy. Potential implication: shared or minor-used devices fall under general account terms. General family advice (outside the policy): review visibility and account privacy settings before family use.`,
+    employee: hasWorkplaceSignals
+      ? `As an employee considering or using ${title} (${serviceCtx.label}), the policy references organizational or enterprise account provisions. Disclosed facts: ${retentionSentence} Potential implication: managed organizational accounts may follow administrator rules rather than personal consumer controls. General workplace advice (outside the policy): check your organization's approved-tools policy before mixing work and personal use.`
+      : `As an employee considering or using ${title} (${serviceCtx.label}), employer-specific monitoring or workplace access is outside the scope of this consumer policy and is not disclosed in the analyzed policy. Disclosed facts: ${retentionSentence} ${sharingSentence} Potential implication: using a personal account for work-related tasks places activity under consumer retention and sharing terms. General workplace advice (outside the policy): keep personal and work accounts separate.`,
+    business: hasBusinessSignals
+      ? `As a business user evaluating ${title} (${serviceCtx.label}), the policy includes business or vendor-related references. Disclosed facts: ${sharingSentence} ${retentionSentence} Potential implication: if handling organizational or customer data, check whether the disclosed sharing scope and retention meet your needs. General contractual consideration (outside the policy): assess whether separate enterprise terms, a DPA, or SLA are relevant.`
+      : `As a business user evaluating ${title} (${serviceCtx.label}), disclosed facts show: ${sharingSentence} ${retentionSentence} Enterprise-specific terms (such as DPAs or SLAs) are not disclosed in the analyzed policy. Potential implication: ordinary accounts operate under standard consumer terms; if handling regulated organizational or customer data, consider whether separate enterprise contractual safeguards are relevant.`,
+    general: `As an everyday user of ${title} (${serviceCtx.label}), disclosed policy findings show: ${collectedSentence} ${sharingSentence} ${retentionSentence} Tracking and cookie specifics are not disclosed in the analyzed policy. Potential implication: your everyday account activity is governed by these sharing and retention rules. General security advice (outside the policy): review your privacy settings and enable two-step verification.`,
+  };
+
+  const conciseParagraph = conciseSummaries[norm] || conciseSummaries.general;
+
+  return {
+    summary: conciseParagraph,
+    whatItMeans: conciseParagraph,
+    verdict: baseVerdict,
+    hasEvidenceBackedConcerns,
+    concerns: personaConcerns,
+  };
 }
 
 const PersonaPerspectiveCard = ({ policy, currentPersona = 'student', onPersonaChange }) => {
   const [selectedPersona, setSelectedPersona] = useState(currentPersona);
-  const [expandedQuestion, setExpandedQuestion] = useState(null);
 
   const activePersonaObj = PERSONAS.find((p) => p.id === selectedPersona) || PERSONAS[0];
   const insights = buildPersonaInsights(selectedPersona, policy);
@@ -227,21 +308,8 @@ const PersonaPerspectiveCard = ({ policy, currentPersona = 'student', onPersonaC
     if (onPersonaChange) onPersonaChange(id);
   };
 
-  const toggleQuestion = (key) => {
-    setExpandedQuestion(expandedQuestion === key ? null : key);
-  };
-
-  const questionItems = [
-    { key: 'doesItTrackMe', icon: Eye, label: 'Does It Track Me?', answer: insights.questions.doesItTrackMe },
-    { key: 'whatDoesItCollect', icon: Database, label: 'What Does It Collect?', answer: insights.questions.whatDoesItCollect },
-    { key: 'whyDoesItCollect', icon: HelpCircle, label: 'Why Does It Need My Data?', answer: insights.questions.whyDoesItCollect },
-    { key: 'whoReceivesIt', icon: Share2, label: 'Who Receives or Buys It?', answer: insights.questions.whoReceivesIt },
-    { key: 'howLongKept', icon: Clock, label: 'How Long Is It Kept?', answer: insights.questions.howLongKept },
-    { key: 'whatRightsDoIHave', icon: UserCheck, label: 'What Rights Do I Have?', answer: insights.questions.whatRightsDoIHave },
-  ];
-
   return (
-    <div className="bg-card border border-border rounded-2xl p-5 sm:p-6 shadow-sm space-y-6">
+    <div className="bg-card border border-border rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
       {/* 1. Header with Persona Selector */}
       <div className="space-y-3 pb-4 border-b border-border/80">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -295,110 +363,27 @@ const PersonaPerspectiveCard = ({ policy, currentPersona = 'student', onPersonaC
         </div>
       </div>
 
-      {/* 2. Persona Impact Synthesis */}
+      {/* 2. Compact Personalized Summary Card */}
       <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-primary/5 via-page-bg to-primary/10 border border-primary/20 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-extrabold text-primary uppercase tracking-wider">
             <Sparkles className="w-4 h-4" />
-            <span>What This Means For You as a {activePersonaObj.label}</span>
+            <span>What This Means for You as a {activePersonaObj.label}</span>
           </div>
 
-          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-card border border-border text-text-primary shadow-xs">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-card border border-border text-text-primary shadow-xs shrink-0">
             <ShieldCheck className="w-3.5 h-3.5 text-primary" />
-            Verdict: <span className="text-primary">{insights.verdict}</span>
+            <span>Verdict:</span>
+            <span className="text-primary">{insights.verdict}</span>
           </span>
         </div>
 
         <p className="text-sm text-text-primary leading-relaxed font-medium">
-          {insights.whatItMeans}
+          {(insights.summary && insights.summary.trim()) ||
+            (insights.whatItMeans && insights.whatItMeans.trim()) ||
+            'Summary unavailable.'}
         </p>
-
-        {/* Top Persona Concerns Warning Badges */}
-        {insights.concerns && insights.concerns.length > 0 && (
-          <div className="pt-2 border-t border-border/50">
-            <div className="text-[11px] font-bold text-text-tertiary uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-              <span>Key Red Flags for {activePersonaObj.label}s:</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {insights.concerns.map((concern, idx) => (
-                <span
-                  key={idx}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-danger/10 text-danger border border-danger/20"
-                >
-                  <ShieldAlert className="w-3 h-3 shrink-0" />
-                  <span>{concern}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
-
-      {/* 3. Direct Q&A Breakdown */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h4 className="text-sm font-extrabold text-text-primary tracking-tight flex items-center gap-2">
-            <HelpCircle className="w-4 h-4 text-primary" />
-            <span>Direct Answers to Your Privacy Questions</span>
-          </h4>
-          <span className="text-[11px] text-text-tertiary">
-            Plain English Answers
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {questionItems.map((q) => {
-            const Icon = q.icon;
-            const isExpanded = expandedQuestion === q.key;
-
-            return (
-              <div
-                key={q.key}
-                className="bg-page-bg/70 border border-border/80 hover:border-primary/40 rounded-xl p-3.5 transition-all duration-200"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-                    <Icon className="w-3.5 h-3.5" />
-                  </div>
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div className="text-xs font-bold text-text-primary">
-                      {q.label}
-                    </div>
-                    <p className="text-xs text-text-secondary leading-relaxed font-medium">
-                      {q.answer}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4. Action Steps Checklist: What You Should Do Right Now */}
-      {insights.actionSteps && insights.actionSteps.length > 0 && (
-        <div className="p-4 rounded-xl bg-card border border-border/90 space-y-2.5">
-          <div className="flex items-center gap-2 text-xs font-extrabold text-text-primary">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            <span>Recommended Actions for {activePersonaObj.label}s:</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-            {insights.actionSteps.map((step, idx) => (
-              <div
-                key={idx}
-                className="p-3 rounded-lg bg-page-bg border border-border/70 flex items-start gap-2.5 text-xs text-text-secondary leading-relaxed"
-              >
-                <span className="w-5 h-5 rounded-full bg-primary/10 text-primary text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                  {idx + 1}
-                </span>
-                <span>{step}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

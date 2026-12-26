@@ -71,10 +71,43 @@ export const monitoringController = {
   // POST /api/monitoring/:id/check
   async checkNow(req, res, next) {
     try {
-      const result = await monitoringService.checkPolicyForDrift(req.params.id);
+      const simulateChange = req.body?.simulateChange === true || req.query?.simulate === 'true';
+      const addedClause = typeof req.body?.addedClause === 'string' ? req.body.addedClause : undefined;
+      const result = await monitoringService.checkPolicyForDrift(req.params.id, { simulateChange, addedClause });
+      if (!result) {
+        return res.status(404).json({
+          success: false,
+          message: 'Policy not found or monitoring could not be initialized.',
+        });
+      }
+      if (result.error) {
+        return res.status(502).json({
+          success: false,
+          message: result.error,
+          data: result,
+        });
+      }
       return res.status(200).json({
         success: true,
         data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  // DELETE /api/monitoring/simulations
+  async clearSimulations(req, res, next) {
+    try {
+      const policyId = req.query?.policyId || req.body?.policyId || null;
+      const deletedCount = await monitoringService.clearSimulationData({
+        userId: req.user.id,
+        policyId,
+      });
+      return res.status(200).json({
+        success: true,
+        message: `Cleared ${deletedCount} simulated test alert(s) without affecting genuine monitoring history.`,
+        data: { deletedCount },
       });
     } catch (error) {
       next(error);

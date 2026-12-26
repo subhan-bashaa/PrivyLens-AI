@@ -162,7 +162,7 @@ export const policyController = {
   async lookup(req, res, next) {
     try {
       const { url, domain } = req.query;
-      const policy = await policyService.lookupPolicy(url, domain);
+      const policy = await policyService.lookupPolicy(url, domain, req.user?.id || null);
       return res.status(200).json({
         success: true,
         data: { policy: formatPolicyForResponse(policy) },

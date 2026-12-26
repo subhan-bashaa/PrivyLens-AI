@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   HelpCircle,
   Search,
@@ -7,10 +7,15 @@ import {
   ShieldCheck,
   Send,
   ChevronDown,
-  ExternalLink,
-  Sparkles,
   Zap,
+  Loader2,
+  AlertTriangle,
+  Clock,
+  CheckCircle2,
+  Ticket,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { getSupportTickets, createSupportTicket } from '../services/api';
 
 const FAQS = [
   {
@@ -35,26 +40,107 @@ const FAQS = [
   },
 ];
 
+const CATEGORIES = [
+  'General',
+  'Policy Parsing',
+  'Monitoring & Alerts',
+  'Chrome Extension',
+  'Feature Request',
+  'Account & Security',
+];
+
+const PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
+
+const STATUS_BADGE = {
+  Open: 'bg-primary/10 text-primary border-primary/20',
+  'In Progress': 'bg-amber-500/10 text-amber-500 border-amber-500/20',
+  Resolved: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
+};
+
 const HelpSupport = () => {
+  const { user } = useAuth();
   const [openFaq, setOpenFaq] = useState(0);
   const [search, setSearch] = useState('');
+
+  // Form state
   const [ticketSubject, setTicketSubject] = useState('');
-  const [ticketMessage, setTicketMessage] = useState('');
-  const [submitted, setSubmitted] = useState(false);
+  const [ticketCategory, setTicketCategory] = useState('General');
+  const [ticketPriority, setTicketPriority] = useState('Medium');
+  const [ticketDescription, setTicketDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedMsg, setSubmittedMsg] = useState('');
+  const [formError, setFormError] = useState('');
+
+  // Tickets list state
+  const [tickets, setTickets] = useState([]);
+  const [loadingTickets, setLoadingTickets] = useState(true);
+  const [ticketsError, setTicketsError] = useState('');
+
+  const fetchTickets = useCallback(async () => {
+    setLoadingTickets(true);
+    setTicketsError('');
+    try {
+      const res = await getSupportTickets();
+      setTickets(res?.data?.tickets || []);
+    } catch (err) {
+      setTicketsError(err?.response?.data?.message || 'Failed to load your support tickets.');
+      setTickets([]);
+    } finally {
+      setLoadingTickets(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTickets();
+  }, [fetchTickets]);
 
   const filteredFaqs = FAQS.filter(
     (f) => f.q.toLowerCase().includes(search.toLowerCase()) || f.a.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!ticketSubject || !ticketMessage) return;
-    setSubmitted(true);
-    setTimeout(() => {
+    setFormError('');
+    setSubmittedMsg('');
+
+    const trimmedSubject = ticketSubject.trim();
+    const trimmedDesc = ticketDescription.trim();
+
+    if (trimmedSubject.length < 3) {
+      setFormError('Subject must be at least 3 characters long.');
+      return;
+    }
+    if (trimmedDesc.length < 10) {
+      setFormError('Description must be at least 10 characters long.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await createSupportTicket({
+        subject: trimmedSubject,
+        description: trimmedDesc,
+        category: ticketCategory,
+        priority: ticketPriority,
+      });
+
+      const created = res?.data?.ticket;
+      if (!created) {
+        throw new Error('Ticket creation was not confirmed by server.');
+      }
+
+      setTickets((prev) => [created, ...prev]);
       setTicketSubject('');
-      setTicketMessage('');
-      setSubmitted(false);
-    }, 3000);
+      setTicketDescription('');
+      setTicketCategory('General');
+      setTicketPriority('Medium');
+      setSubmittedMsg(`Ticket #${created.id.slice(0, 8)} submitted and saved! Status: ${created.status}`);
+      setTimeout(() => setSubmittedMsg(''), 5000);
+    } catch (err) {
+      setFormError(err?.response?.data?.message || err.message || 'Failed to submit support ticket.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -100,7 +186,7 @@ const HelpSupport = () => {
           </div>
           <h3 className="text-sm font-bold text-text-primary">System Status</h3>
           <p className="text-xs text-text-secondary leading-relaxed">
-            All AI audit engines, scrapers, and webhook services are currently operational.
+            All AI audit engines, scrapers, and monitoring services are operational.
           </p>
         </div>
       </div>
@@ -158,15 +244,29 @@ const HelpSupport = () => {
 
       {/* Contact Support Ticket Form */}
       <div className="bg-card border border-border rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
-        <div>
-          <h2 className="text-lg font-bold text-text-primary flex items-center gap-2">
-            <MessageSquare className="w-5 h-5 text-primary" />
-            Contact Privacy Support Team
-          </h2>
-          <p className="text-xs text-text-secondary mt-0.5">
-            Have a question, encountered an unparsed legal policy, or want to suggest an AI rule? Send us a ticket.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-text-primary flex items-center gap-2">
+              <MessageSquare className="w-5 h-5 text-primary" />
+              Contact Privacy Support Team
+            </h2>
+            <p className="text-xs text-text-secondary mt-0.5">
+              Have a question, encountered an unparsed legal policy, or want to suggest an AI rule? Send us a ticket.
+            </p>
+          </div>
+          {user?.email && (
+            <span className="text-[11px] font-medium text-text-tertiary bg-background px-3 py-1 rounded-xl border border-border">
+              Submitting as: <strong className="text-text-primary">{user.name || user.email}</strong> ({user.email})
+            </span>
+          )}
         </div>
+
+        {formError && (
+          <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs font-semibold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">
@@ -181,34 +281,133 @@ const HelpSupport = () => {
             />
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-text-secondary">Category</label>
+              <select
+                value={ticketCategory}
+                onChange={(e) => setTicketCategory(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-xl bg-background border border-border text-text-primary focus:outline-hidden focus:border-primary/50 cursor-pointer"
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-text-secondary">Priority</label>
+              <select
+                value={ticketPriority}
+                onChange={(e) => setTicketPriority(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-xl bg-background border border-border text-text-primary focus:outline-hidden focus:border-primary/50 cursor-pointer"
+              >
+                {PRIORITIES.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="space-y-1">
-            <label className="text-xs font-bold text-text-secondary">Message</label>
+            <label className="text-xs font-bold text-text-secondary">Description</label>
             <textarea
               required
               rows={4}
-              placeholder="Describe your question or issue in detail..."
-              value={ticketMessage}
-              onChange={(e) => setTicketMessage(e.target.value)}
+              placeholder="Describe your question or issue in detail (at least 10 characters)..."
+              value={ticketDescription}
+              onChange={(e) => setTicketDescription(e.target.value)}
               className="w-full px-3 py-2 text-xs rounded-xl bg-background border border-border text-text-primary placeholder:text-text-tertiary focus:outline-hidden focus:border-primary/50 resize-none"
             />
           </div>
 
           <div className="flex items-center justify-between pt-2">
-            {submitted ? (
-              <span className="text-xs font-bold text-emerald-500 bg-emerald-500/10 px-3 py-1.5 rounded-xl border border-emerald-500/20">
-                ✓ Ticket submitted! Our support team will reply via email within 24h.
+            {submittedMsg ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-500 bg-emerald-500/10 px-3 py-1.5 rounded-xl border border-emerald-500/20">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {submittedMsg}
               </span>
             ) : <div />}
 
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-all shadow-sm cursor-pointer ml-auto"
+              disabled={submitting}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-all shadow-sm cursor-pointer ml-auto disabled:opacity-50"
             >
-              <Send className="w-3.5 h-3.5" />
-              Submit Ticket
+              {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              {submitting ? 'Submitting...' : 'Submit Ticket'}
             </button>
           </div>
         </form>
+      </div>
+
+      {/* My Support Tickets Section */}
+      <div className="bg-card border border-border rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-text-primary flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-primary" />
+              My Support Tickets
+            </h2>
+            <p className="text-xs text-text-secondary mt-0.5">
+              Track the status of your submitted support requests stored in PostgreSQL
+            </p>
+          </div>
+          <span className="text-xs font-bold text-text-tertiary bg-background px-3 py-1 rounded-xl border border-border">
+            {tickets.length} Total
+          </span>
+        </div>
+
+        {ticketsError && (
+          <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs font-semibold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{ticketsError}</span>
+          </div>
+        )}
+
+        {loadingTickets ? (
+          <div className="flex items-center justify-center py-10 gap-2 text-xs text-text-secondary">
+            <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            <span>Loading your support tickets...</span>
+          </div>
+        ) : tickets.length === 0 ? (
+          <div className="p-8 rounded-xl bg-background border border-border text-center text-xs text-text-secondary">
+            You have not submitted any support tickets yet.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {tickets.map((t) => (
+              <div
+                key={t.id}
+                className="p-4 rounded-xl bg-background border border-border space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-text-primary">{t.subject}</h3>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-card border border-border text-text-secondary">
+                      {t.category}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-card border border-border text-text-secondary">
+                      {t.priority} Priority
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                        STATUS_BADGE[t.status] || STATUS_BADGE.Open
+                      }`}
+                    >
+                      {t.status}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-xs text-text-secondary leading-relaxed">{t.description}</p>
+                <div className="flex items-center gap-1.5 text-[11px] text-text-tertiary">
+                  <Clock className="w-3 h-3" />
+                  <span>Submitted {new Date(t.created_at).toLocaleString()}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

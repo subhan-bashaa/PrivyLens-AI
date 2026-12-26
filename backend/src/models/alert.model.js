@@ -3,8 +3,8 @@ import pool from '../config/db.js';
 export const alertModel = {
   async create({ userId, policyId, type, title, message }) {
     const query = `
-      INSERT INTO alerts (user_id, policy_id, type, title, message, is_read)
-      VALUES ($1, $2, $3, $4, $5, false)
+      INSERT INTO alerts (user_id, policy_id, type, title, message, is_read, is_resolved)
+      VALUES ($1, $2, $3, $4, $5, false, false)
       RETURNING *;
     `;
     const { rows } = await pool.query(query, [userId, policyId, type, title, message]);
@@ -24,14 +24,27 @@ export const alertModel = {
     return rows;
   },
 
-  async markAsRead(alertId, userId) {
+  async markAsRead(alertId, userId, isRead = true) {
     const query = `
       UPDATE alerts
-      SET is_read = true
+      SET is_read = $3
       WHERE id = $1 AND user_id = $2
       RETURNING *;
     `;
-    const { rows } = await pool.query(query, [alertId, userId]);
+    const { rows } = await pool.query(query, [alertId, userId, Boolean(isRead)]);
+    return rows[0] || null;
+  },
+
+  async markAsResolved(alertId, userId, isResolved = true) {
+    const resolved = Boolean(isResolved);
+    const query = `
+      UPDATE alerts
+      SET is_resolved = $3,
+          is_read = CASE WHEN $3 THEN true ELSE is_read END
+      WHERE id = $1 AND user_id = $2
+      RETURNING *;
+    `;
+    const { rows } = await pool.query(query, [alertId, userId, resolved]);
     return rows[0] || null;
   },
 
@@ -46,6 +59,16 @@ export const alertModel = {
     return rows.length;
   },
 
+  async deleteResolved(userId) {
+    const query = `
+      DELETE FROM alerts
+      WHERE user_id = $1 AND is_resolved = true
+      RETURNING id;
+    `;
+    const { rows } = await pool.query(query, [userId]);
+    return rows.length;
+  },
+
   async delete(alertId, userId) {
     const query = `
       DELETE FROM alerts
@@ -54,6 +77,15 @@ export const alertModel = {
     `;
     const { rows } = await pool.query(query, [alertId, userId]);
     return rows[0] || null;
+  },
+
+  async deleteSimulatedByUserId(userId, policyId = null) {
+    const query = policyId
+      ? `DELETE FROM alerts WHERE user_id = $1 AND policy_id = $2 AND type = 'simulated_drift' RETURNING id;`
+      : `DELETE FROM alerts WHERE user_id = $1 AND type = 'simulated_drift' RETURNING id;`;
+    const params = policyId ? [userId, policyId] : [userId];
+    const { rows } = await pool.query(query, params);
+    return rows.length;
   },
 };
 

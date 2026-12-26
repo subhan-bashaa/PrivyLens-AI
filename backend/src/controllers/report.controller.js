@@ -52,6 +52,19 @@ export const reportController = {
       next(error);
     }
   },
+
+  // DELETE /api/reports/:id
+  async delete(req, res, next) {
+    try {
+      await reportService.deleteReport(req.params.id, req.user.id);
+      return res.status(200).json({
+        success: true,
+        message: 'Report deleted successfully.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
 };
 
 export default reportController;

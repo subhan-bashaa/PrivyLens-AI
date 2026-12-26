@@ -59,6 +59,13 @@ export const aiController = {
 
       let result;
       if (policy) {
+        if (policy.user_id && policy.user_id !== userId) {
+          return res.status(403).json({
+            success: false,
+            message: 'You are not authorized to query this policy.',
+            error: 'FORBIDDEN',
+          });
+        }
         // Generate Grounded, Persona-Aware Answer via RAG Pipeline
         result = await ragChatService.askQuestion({
           policyId,

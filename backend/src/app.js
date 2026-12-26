@@ -14,28 +14,48 @@ import aiRoutes from './routes/ai.routes.js';
 import monitoringRoutes from './routes/monitoring.routes.js';
 import alertRoutes from './routes/alert.routes.js';
 import reportRoutes from './routes/report.routes.js';
+import bookmarkRoutes from './routes/bookmark.routes.js';
+import supportRoutes from './routes/support.routes.js';
 
 const app = express();
 
 // 1. Security Headers via Helmet
 app.use(helmet());
 
-// 2. CORS configuration (Supporting Frontend & Chromium Extensions)
-const allowedOrigins = [
-  env.clientUrl,
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
+// 2. CORS configuration (Strict allowlist in production; localhost + unpacked extensions in dev)
+const isProduction = env.nodeEnv === 'production';
+const allowedOrigins = new Set(
+  [env.clientUrl, ...env.corsOrigins].filter(Boolean)
+);
+
+if (!isProduction) {
+  allowedOrigins.add('http://localhost:5173');
+  allowedOrigins.add('http://127.0.0.1:5173');
+}
+
+const allowedExtensionOrigins = new Set(
+  env.allowedExtensionIds.map((id) =>
+    id.startsWith('chrome-extension://') ? id : `chrome-extension://${id}`
+  )
+);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, extension service workers)
+      // Allow requests with no Origin header (e.g., server-to-server, curl, MV3 service worker)
       if (!origin) return callback(null, true);
-      if (allowedOrigins.includes(origin) || origin.startsWith('chrome-extension://')) {
+
+      if (allowedOrigins.has(origin)) {
         return callback(null, true);
       }
-      return callback(null, true); // Permissive in dev for extension companions
+
+      if (origin.startsWith('chrome-extension://')) {
+        if (!isProduction || allowedExtensionOrigins.has(origin)) {
+          return callback(null, true);
+        }
+      }
+
+      return callback(new Error(`CORS policy: Origin ${origin} is not allowed.`), false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -82,6 +102,8 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/monitoring', monitoringRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/bookmarks', bookmarkRoutes);
+app.use('/api/support', supportRoutes);
 
 // 8. 404 & Error Handling
 app.use(notFoundHandler);

@@ -1,8 +1,8 @@
 // PrivyLens AI — Production-Ready Chrome Extension Popup Script
 // Communicates with live PrivyLens backend and handles real-time persona auditing
 
-const API_BASE_URL = 'http://localhost:5000/api';
-const WEBAPP_BASE_URL = 'http://localhost:5173';
+let API_BASE_URL = '';
+let WEBAPP_BASE_URL = '';
 
 const PERSONA_DETAILS = {
   student: {
@@ -27,14 +27,29 @@ const PERSONA_DETAILS = {
   },
 };
 
-function extractDomainKeyword(dom) {
-  if (!dom) return '';
-  const noise = ['com', 'org', 'net', 'edu', 'gov', 'io', 'ai', 'co', 'uk', 'in', 'policies', 'privacy', 'legal', 'help', 'www'];
-  const parts = dom.toLowerCase().split('.').filter((p) => !noise.includes(p));
-  return parts[parts.length - 1] || dom.split('.')[0];
+function hostMatches(candidateUrl, targetHost) {
+  if (!candidateUrl || !targetHost) return false;
+  try {
+    const h = new URL(candidateUrl).hostname.replace(/^www\./i, '').toLowerCase();
+    const t = targetHost.replace(/^www\./i, '').toLowerCase();
+    return h === t || h.endsWith(`.${t}`) || t.endsWith(`.${h}`);
+  } catch {
+    return false;
+  }
+}
+
+function isPolicyForSite(policy, domain, fullUrl) {
+  if (!policy || policy.overall_score === undefined) return false;
+  if (fullUrl && policy.policy_url === fullUrl) return true;
+  return hostMatches(policy.policy_url, domain) || hostMatches(policy.website_url, domain);
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  if (typeof getPrivyLensConfig === 'function') {
+    const cfg = await getPrivyLensConfig();
+    API_BASE_URL = cfg.API_BASE_URL;
+    WEBAPP_BASE_URL = cfg.WEBAPP_BASE_URL;
+  }
   const domainEl = document.getElementById('site-domain');
   const badgeEl = document.getElementById('risk-badge');
   const scoreEl = document.getElementById('trust-score');
@@ -54,11 +69,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const simpleHighlights = document.getElementById('simple-highlights');
   const btnExtraWeb = document.getElementById('btn-extra-web');
 
+  let currentTabId = null;
   let currentTabUrl = '';
   let currentDomain = '';
   let selectedPersona = 'student';
   let isAudited = false;
   let auditedPolicyId = null;
+  let lastPolicyData = null;
 
   // Extra Information button handler
   if (btnExtraWeb) {
@@ -78,6 +95,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.query) {
     chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
       if (tabs && tabs[0] && tabs[0].url) {
+        currentTabId = tabs[0].id;
         currentTabUrl = tabs[0].url;
         try {
           const urlObj = new URL(currentTabUrl);
@@ -113,9 +131,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     // 2. Load stored preferences
-    chrome.storage.local.get(['autoDetectPolicy', 'autoDetectCookies', 'selectedPersona'], (res) => {
-      if (res.autoDetectPolicy !== undefined) togglePolicy.checked = res.autoDetectPolicy;
-      if (res.autoDetectCookies !== undefined) toggleCookies.checked = res.autoDetectCookies;
+    chrome.storage.local.get(['settings', 'selectedPersona'], (res) => {
+      const s = res.settings || {};
+      if (s.autoDetectPolicy !== undefined) togglePolicy.checked = s.autoDetectPolicy;
+      if (s.autoDetectCookies !== undefined) toggleCookies.checked = s.autoDetectCookies;
       if (res.selectedPersona && PERSONA_DETAILS[res.selectedPersona]) {
         activatePersona(res.selectedPersona);
       }
@@ -140,33 +159,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      // A. Try direct domain & URL lookup endpoint
-      const keyword = extractDomainKeyword(domain);
-      const lookupUrl = `${API_BASE_URL}/policies/lookup?domain=${encodeURIComponent(keyword)}&url=${encodeURIComponent(fullUrl)}`;
+      // A. Try direct domain & URL lookup endpoint with full normalized domain
+      const normDomain = (domain || '').replace(/^www\./i, '').toLowerCase();
+      const lookupUrl = `${API_BASE_URL}/policies/lookup?domain=${encodeURIComponent(normDomain)}&url=${encodeURIComponent(fullUrl)}`;
       const lookupRes = await fetch(lookupUrl, { headers });
 
       if (lookupRes.ok) {
         const lookupBody = await lookupRes.json();
-        if (lookupBody.data?.policy && lookupBody.data.policy.overall_score !== undefined) {
+        if (isPolicyForSite(lookupBody.data?.policy, normDomain, fullUrl)) {
           renderRealAudit(lookupBody.data.policy);
           return;
         }
       }
 
-      // B. Query recent policies list as fallback
+      // B. Query recent policies list as fallback (strictly match URL or hostname)
       const res = await fetch(`${API_BASE_URL}/policies`, { headers });
       if (res.ok) {
         const body = await res.json();
         const policies = body.data?.policies || [];
-        const matched = policies.find(
-          (p) =>
-            p.policy_url === fullUrl ||
-            (p.website_url && p.website_url.toLowerCase().includes(domain.toLowerCase())) ||
-            (p.policy_url && p.policy_url.toLowerCase().includes(domain.toLowerCase())) ||
-            (p.title && keyword && p.title.toLowerCase().includes(keyword.toLowerCase()))
-        );
+        const matched = policies.find((p) => isPolicyForSite(p, normDomain, fullUrl));
 
-        if (matched && matched.overall_score !== undefined) {
+        if (matched) {
           renderRealAudit(matched);
           return;
         }
@@ -204,19 +217,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     headlineEl.textContent = policyData.title || policyData.policy?.title || 'Audited Privacy Policy';
-    const summaryText =
+    lastPolicyData = policyData;
+    const personaObj = policyData.persona_explanations?.[selectedPersona];
+    const personaSummary =
+      personaObj?.summary ||
+      personaObj?.whatItMeansForYou ||
       policyData.summary?.whatItMeansForYou ||
       (typeof policyData.summary === 'string' ? policyData.summary : '') ||
       'Full statutory compliance audit available in dashboard';
-    subtextEl.textContent = summaryText.length > 85 ? summaryText.substring(0, 85) + '...' : summaryText;
+    subtextEl.textContent = personaSummary.length > 85 ? personaSummary.substring(0, 85) + '...' : personaSummary;
 
     // Render Simple Summary and Key Highlights
     const structured = policyData.structured_summary || policyData.persona_explanations?.structured_summary || {};
     if (simpleSummaryCard && simpleSummaryText) {
       simpleSummaryCard.style.display = 'flex';
       const cleanSummary =
+        personaObj?.summary ||
         structured.purpose_of_data_use ||
-        summaryText.split('\n')[0] ||
+        personaSummary.split('\n')[0] ||
         'Real-time statutory privacy analysis completed for this website.';
       simpleSummaryText.textContent = cleanSummary;
 
@@ -224,8 +242,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const dataCol = structured.data_collected || (Array.isArray(policyData.data_collection) ? policyData.data_collection.slice(0, 4).join(', ') : policyData.data_collection?.summary || 'User & telemetry info');
         const dataShare = structured.data_sharing || (Array.isArray(policyData.data_sharing) ? policyData.data_sharing.slice(0, 3).join(', ') : policyData.data_sharing?.summary || 'Authorized service vendors');
         const dataRet = structured.data_retention || policyData.retention?.duration_statement || policyData.retention?.summary || 'Active account lifecycle';
-        const topConcern = (Array.isArray(policyData.red_flags) && policyData.red_flags[0])
-          ? (typeof policyData.red_flags[0] === 'string' ? policyData.red_flags[0] : policyData.red_flags[0].title || policyData.red_flags[0].description)
+        const redFlagsList = policyData.red_flags || policyData.redFlags || [];
+        const topConcern = (Array.isArray(redFlagsList) && redFlagsList[0])
+          ? (typeof redFlagsList[0] === 'string' ? redFlagsList[0] : redFlagsList[0].title || redFlagsList[0].description)
           : null;
 
         simpleHighlights.innerHTML = `
@@ -267,6 +286,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function setUnanalyzedState() {
     isAudited = false;
+    auditedPolicyId = null;
+    lastPolicyData = null;
     scoreEl.textContent = '--';
     badgeEl.textContent = 'Ready for Audit';
     badgeEl.className = 'risk-badge';
@@ -311,6 +332,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!isAudited) {
       if (btnAnalyzeText) btnAnalyzeText.textContent = `Analyze as ${info.name}`;
       if (btnSubText) btnSubText.textContent = 'Run Real-Time AI Privacy Audit';
+    } else if (lastPolicyData) {
+      const personaObj = lastPolicyData.persona_explanations?.[pKey];
+      const pSummary =
+        personaObj?.summary ||
+        personaObj?.whatItMeansForYou ||
+        lastPolicyData.structured_summary?.purpose_of_data_use ||
+        (typeof lastPolicyData.summary === 'string' ? lastPolicyData.summary : '');
+      if (pSummary && subtextEl) {
+        subtextEl.textContent = pSummary.length > 85 ? pSummary.substring(0, 85) + '...' : pSummary;
+      }
+      if (pSummary && simpleSummaryText) {
+        simpleSummaryText.textContent = pSummary;
+      }
     }
 
     if (typeof chrome !== 'undefined' && chrome.storage) {
@@ -327,13 +361,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 4. Settings Toggles
   togglePolicy.addEventListener('change', () => {
     if (typeof chrome !== 'undefined' && chrome.storage) {
-      chrome.storage.local.set({ autoDetectPolicy: togglePolicy.checked });
+      chrome.storage.local.get(['settings'], (res) => {
+        const s = res.settings || { autoDetectCookies: true, mutedDomains: [] };
+        s.autoDetectPolicy = togglePolicy.checked;
+        chrome.storage.local.set({ settings: s });
+      });
     }
   });
 
   toggleCookies.addEventListener('change', () => {
     if (typeof chrome !== 'undefined' && chrome.storage) {
-      chrome.storage.local.set({ autoDetectCookies: toggleCookies.checked });
+      chrome.storage.local.get(['settings'], (res) => {
+        const s = res.settings || { autoDetectPolicy: true, mutedDomains: [] };
+        s.autoDetectCookies = toggleCookies.checked;
+        chrome.storage.local.set({ settings: s });
+      });
     }
   });
 
@@ -363,6 +405,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     subtextEl.textContent = 'Extracting privacy policy text & computing statutory risk score';
 
     try {
+      // Extract actual DOM policy content from active tab if available
+      let extractedText = '';
+      if (typeof chrome !== 'undefined' && chrome.tabs && currentTabId) {
+        try {
+          const domRes = await new Promise((resolve) => {
+            chrome.tabs.sendMessage(currentTabId, { type: 'EXTRACT_POLICY_CONTENT' }, (resp) => {
+              if (chrome.runtime.lastError) {
+                resolve(null);
+              } else {
+                resolve(resp);
+              }
+            });
+          });
+          if (domRes?.success && domRes.text && domRes.text.length >= 100) {
+            extractedText = domRes.text;
+          }
+        } catch {
+          // Fallback to URL-based extraction on backend
+        }
+      }
+
       const storage = await new Promise((resolve) =>
         chrome.storage.local.get(['privylens_token'], resolve)
       );
@@ -371,13 +434,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
+      const payload = {
+        url: targetUrl,
+        role: selectedPersona,
+      };
+      if (extractedText) {
+        payload.text = extractedText;
+      }
+
       const res = await fetch(`${API_BASE_URL}/policies/analyze`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          url: targetUrl,
-          role: selectedPersona,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
@@ -413,11 +481,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 7. Reset Mutes
   btnClearMutes.addEventListener('click', () => {
     if (typeof chrome !== 'undefined' && chrome.storage) {
-      chrome.storage.local.remove('privylens_mutes', () => {
-        btnClearMutes.textContent = '✓ Mutes Cleared';
-        setTimeout(() => {
-          btnClearMutes.textContent = 'Reset Mutes';
-        }, 1800);
+      chrome.storage.local.get(['settings'], (res) => {
+        const s = res.settings || { autoDetectPolicy: true, autoDetectCookies: true, mutedDomains: [] };
+        s.mutedDomains = [];
+        chrome.storage.local.set({ settings: s }, () => {
+          btnClearMutes.textContent = '✓ Mutes Cleared';
+          setTimeout(() => {
+            btnClearMutes.textContent = 'Reset Mutes';
+          }, 1800);
+        });
       });
     }
   });

@@ -7,6 +7,7 @@ import {
   forgotPasswordRequest,
   verifyOtpRequest,
   resetPasswordRequest,
+  updateUserProfile,
 } from '../services/api';
 
 const AuthContext = createContext(null);
@@ -180,12 +181,32 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  const updateUser = useCallback((updates) => {
+  const updateUser = useCallback(async (updates) => {
+    const payload = {
+      ...(updates.name !== undefined ? { name: updates.name } : {}),
+      ...(updates.role !== undefined || updates.persona !== undefined
+        ? { role: updates.role || updates.persona }
+        : {}),
+      ...(updates.deviceType !== undefined ? { deviceType: updates.deviceType } : {}),
+      ...(updates.privacyPreference !== undefined
+        ? { privacyPreference: updates.privacyPreference }
+        : {}),
+    };
+
+    const res = await updateUserProfile(payload);
+    const updatedFromApi = res?.data?.user;
+
     setUser((prev) => {
-      const next = { ...prev, ...updates };
+      const next = {
+        ...prev,
+        ...updates,
+        ...(updatedFromApi || {}),
+      };
       localStorage.setItem('privylens_user', JSON.stringify(next));
       return next;
     });
+
+    return updatedFromApi;
   }, []);
 
   const value = {
