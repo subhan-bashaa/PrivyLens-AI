@@ -1,48 +1,79 @@
 import { useState } from 'react';
-import { Download, Trash2, AlertTriangle, AlertOctagon, Check } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Download, AlertTriangle, AlertOctagon, Check, Trash2, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { exportUserArchive, deleteUserAccount } from '../../services/api';
 
 const DangerZoneSettingsTab = () => {
-  const { user } = useAuth();
+  const { logout } = useAuth();
+  const navigate = useNavigate();
+
+  const [exporting, setExporting] = useState(false);
   const [clearedHistory, setClearedHistory] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [deletedConfirm, setDeletedConfirm] = useState(false);
+  const [confirmText, setConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleExportDataArchive = () => {
-    const archiveData = {
-      userProfile: user,
-      exportTimestamp: new Date().toISOString(),
-      version: 'PrivyLens-Export-v2.4',
-      monitoredPoliciesCount: user?.monitoredPoliciesCount || 6,
-      privacySettings: {
-        persona: user?.persona || 'balanced',
-        exportFormat: 'JSON',
-      },
-      auditRecords: [
-        { service: 'Instagram', lastAnalyzed: '2026-03-10', trustScore: 4.8 },
-        { service: 'WhatsApp', lastAnalyzed: '2026-03-08', trustScore: 7.2 },
-        { service: 'Spotify', lastAnalyzed: '2026-03-01', trustScore: 8.4 },
-      ],
-    };
+  const handleExportDataArchive = async () => {
+    setExporting(true);
+    setErrorMsg('');
+    try {
+      const res = await exportUserArchive();
+      const archiveData = res?.data?.archive;
+      if (!archiveData) throw new Error('Empty export payload returned.');
 
-    const blob = new Blob([JSON.stringify(archiveData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `privylens-personal-data-archive-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+      const blob = new Blob([JSON.stringify(archiveData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `privylens-personal-data-archive-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || err.message || 'Failed to export personal data archive.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleClearHistory = () => {
+    localStorage.removeItem('privylens_bookmarks');
     setClearedHistory(true);
     setTimeout(() => setClearedHistory(false), 2500);
   };
 
+  const handleDeleteAccount = async () => {
+    if (confirmText !== 'DELETE') {
+      setErrorMsg('Please type DELETE exactly to confirm account deletion.');
+      return;
+    }
+
+    setDeleting(true);
+    setErrorMsg('');
+    try {
+      await deleteUserAccount(confirmText);
+      setShowDeleteModal(false);
+      logout();
+      navigate('/login');
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || 'Failed to delete account.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs font-semibold flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {/* 1. Data Sovereignty & Export */}
       <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex items-start justify-between gap-4">
@@ -52,30 +83,31 @@ const DangerZoneSettingsTab = () => {
               <span>Export Personal Data Archive (GDPR Article 20)</span>
             </h3>
             <p className="text-xs text-text-secondary leading-relaxed">
-              Download a machine-readable JSON archive containing your analyzed policies, custom clause bookmarks, and audit history.
+              Download a JSON archive of your real profile, settings, analyzed policies, alerts, and reports from PostgreSQL.
             </p>
           </div>
 
           <button
             type="button"
+            disabled={exporting}
             onClick={handleExportDataArchive}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-background hover:bg-background-hover text-text-primary border border-border hover:border-primary/40 text-xs font-bold transition-all cursor-pointer shrink-0 shadow-2xs"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-background hover:bg-background-hover text-text-primary border border-border hover:border-primary/40 text-xs font-bold transition-all cursor-pointer shrink-0 shadow-2xs disabled:opacity-50"
           >
-            <Download className="w-3.5 h-3.5 text-primary" />
-            Download Archive (.json)
+            {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <Download className="w-3.5 h-3.5 text-primary" />}
+            {exporting ? 'Exporting...' : 'Download Archive (.json)'}
           </button>
         </div>
       </div>
 
-      {/* 2. Clear Analysis Cache */}
+      {/* 2. Clear Local Cache */}
       <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <h3 className="text-sm font-bold text-text-primary">
-              Clear Analysis Cache & Temporary Tokens
+              Clear Local Browser Cache
             </h3>
             <p className="text-xs text-text-secondary leading-relaxed">
-              Purges local browser cache, recent search queries, and temporary PDF text extractions. Your monitored policies and reports remain saved.
+              Purges local browser bookmarks cache while keeping your PostgreSQL policies, monitoring, and reports intact.
             </p>
           </div>
 
@@ -108,13 +140,17 @@ const DangerZoneSettingsTab = () => {
               Irreversible Account Deletion
             </h3>
             <p className="text-xs text-text-secondary leading-relaxed">
-              Permanently purge your user profile, active policy watchlists, webhook secrets, and custom sensitivity parameters. This action cannot be undone.
+              Permanently purge your user profile, active policy watchlists, API keys, and audit reports from PostgreSQL. This action cannot be undone.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => setShowDeleteModal(true)}
+            onClick={() => {
+              setConfirmText('');
+              setErrorMsg('');
+              setShowDeleteModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-danger text-white hover:bg-danger-dark text-xs font-bold transition-colors cursor-pointer shrink-0 shadow-sm"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -136,13 +172,22 @@ const DangerZoneSettingsTab = () => {
                 Confirm Account Deletion
               </h3>
               <p className="text-xs text-text-secondary leading-relaxed">
-                Are you sure you want to permanently delete your PrivyLens AI account? All policy monitoring schedules and generated audit reports will be immediately revoked.
+                Type <span className="font-mono font-bold text-danger">DELETE</span> below to permanently delete your PrivyLens AI account and all associated database records.
               </p>
             </div>
+
+            <input
+              type="text"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="Type DELETE to confirm"
+              className="w-full px-3.5 py-2 text-xs bg-background border border-border rounded-xl text-text-primary font-mono focus:outline-hidden focus:border-danger/50"
+            />
 
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setShowDeleteModal(false)}
                 className="flex-1 py-2 rounded-xl bg-background hover:bg-background-hover text-text-secondary text-xs font-semibold border border-border transition-colors cursor-pointer"
               >
@@ -151,15 +196,11 @@ const DangerZoneSettingsTab = () => {
 
               <button
                 type="button"
-                onClick={() => {
-                  setDeletedConfirm(true);
-                  setTimeout(() => {
-                    setShowDeleteModal(false);
-                  }, 1500);
-                }}
-                className="flex-1 py-2 rounded-xl bg-danger hover:bg-danger-dark text-white text-xs font-bold transition-colors cursor-pointer"
+                disabled={deleting || confirmText !== 'DELETE'}
+                onClick={handleDeleteAccount}
+                className="flex-1 py-2 rounded-xl bg-danger hover:bg-danger-dark text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
-                {deletedConfirm ? 'Account Deleted...' : 'Yes, Delete Everything'}
+                {deleting ? 'Deleting...' : 'Yes, Delete Everything'}
               </button>
             </div>
           </div>

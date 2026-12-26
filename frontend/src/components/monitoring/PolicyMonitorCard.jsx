@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Eye,
@@ -9,6 +10,9 @@ import {
   Shield,
   TrendingUp,
   CheckCircle2,
+  RefreshCw,
+  Sparkles,
+  Zap,
 } from 'lucide-react';
 
 const STATUS_CONFIG = {
@@ -44,17 +48,35 @@ const SEVERITY_CONFIG = {
 
 const FREQUENCY_OPTIONS = ['hourly', 'daily', 'weekly', 'monthly'];
 
-const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
+const PolicyMonitorCard = ({
+  policy,
+  onToggleStatus,
+  onChangeFrequency,
+  onTestMonitoring,
+}) => {
+  const [isChecking, setIsChecking] = useState(false);
   const statusConfig = STATUS_CONFIG[policy.status] || STATUS_CONFIG.active;
   const severityConfig = SEVERITY_CONFIG[policy.changeSeverity] || SEVERITY_CONFIG.none;
 
   const lastCheckedDate = new Date(policy.lastChecked);
-  const lastCheckedFormatted = lastCheckedDate.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const lastCheckedFormatted = !isNaN(lastCheckedDate.getTime())
+    ? lastCheckedDate.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : policy.lastChecked || 'Pending check';
+
+  const handleRunCheck = async (simulate = false) => {
+    if (!onTestMonitoring || isChecking) return;
+    setIsChecking(true);
+    try {
+      await onTestMonitoring(policy.policyId, simulate);
+    } finally {
+      setIsChecking(false);
+    }
+  };
 
   return (
     <div
@@ -67,19 +89,21 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
       {/* Top Row: Icon + Name + Status */}
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="text-2xl shrink-0">{policy.icon}</span>
+          <span className="text-2xl shrink-0">{policy.icon || '🛡️'}</span>
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-text-primary truncate">
-              {policy.name}
+              {policy.name || policy.policyName || 'Monitored Policy'}
             </h3>
             <p className="text-[10px] text-text-tertiary font-medium">
-              {policy.category}
+              {policy.category || 'Web Service'}
             </p>
           </div>
         </div>
 
         {/* Status Badge with Pulse */}
-        <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${statusConfig.bg} ${statusConfig.border} ${statusConfig.color}`}>
+        <div
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${statusConfig.bg} ${statusConfig.border} ${statusConfig.color}`}
+        >
           {policy.status === 'active' && (
             <span className="relative flex h-1.5 w-1.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
@@ -99,13 +123,15 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
           <Shield className="w-3 h-3 text-primary" />
           {policy.trustScore}/10
         </span>
-        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-          policy.riskLevel === 'High'
-            ? 'bg-danger/10 text-danger border border-danger/20'
-            : policy.riskLevel === 'Medium'
-            ? 'bg-warning/10 text-warning border border-warning/20'
-            : 'bg-primary/10 text-primary border border-primary/20'
-        }`}>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+            policy.riskLevel === 'High'
+              ? 'bg-danger/10 text-danger border border-danger/20'
+              : policy.riskLevel === 'Medium' || policy.riskLevel === 'Moderate'
+              ? 'bg-warning/10 text-warning border border-warning/20'
+              : 'bg-primary/10 text-primary border border-primary/20'
+          }`}
+        >
           {policy.riskLevel} Risk
         </span>
       </div>
@@ -115,15 +141,14 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
         <div className="flex items-center gap-2">
           <TrendingUp className={`w-3.5 h-3.5 ${severityConfig.color}`} />
           <span className="text-xs font-semibold text-text-primary">
-            {policy.changesDetected} Changes
+            {policy.changesDetected || policy.driftCount || 0} Changes Detected
           </span>
         </div>
-        {policy.changesDetected > 0 && (
+        {(policy.changesDetected > 0 || policy.driftCount > 0) ? (
           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${severityConfig.bg} ${severityConfig.color}`}>
             {severityConfig.label}
           </span>
-        )}
-        {policy.changesDetected === 0 && (
+        ) : (
           <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary">
             <CheckCircle2 className="w-3 h-3" />
             Clean
@@ -131,17 +156,19 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
         )}
       </div>
 
-      {/* Meta Info */}
+      {/* Meta Info: Last checked + frequency */}
       <div className="space-y-1.5 mb-4">
         <div className="flex items-center gap-2 text-[10px] text-text-tertiary">
           <Clock className="w-3 h-3" />
-          <span>Last checked: <span className="text-text-secondary font-medium">{lastCheckedFormatted}</span></span>
+          <span>
+            Last checked: <span className="text-text-secondary font-medium">{lastCheckedFormatted}</span>
+          </span>
         </div>
         <div className="flex items-center gap-2 text-[10px] text-text-tertiary">
           <Eye className="w-3 h-3" />
           <span>Frequency: </span>
           <select
-            value={policy.checkFrequency}
+            value={policy.checkFrequency?.toLowerCase() || 'weekly'}
             onChange={(e) => onChangeFrequency?.(policy.policyId, e.target.value)}
             className="px-1.5 py-0.5 rounded-md border border-border bg-card text-[10px] font-medium text-text-secondary cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/30"
           >
@@ -154,11 +181,38 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
         </div>
       </div>
 
-      {/* Action Buttons */}
-      <div className="flex items-center gap-2">
+      {/* "Test Monitoring Now" Button Banner */}
+      <div className="mb-3 pt-1">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleRunCheck(false)}
+            disabled={isChecking}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-all cursor-pointer shadow-sm hover:shadow disabled:opacity-50"
+            title="Scan live policy URL right now for any modifications"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
+            {isChecking ? 'Checking...' : 'Test Monitoring Now'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleRunCheck(true)}
+            disabled={isChecking}
+            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-warning/10 text-warning text-xs font-semibold hover:bg-warning/20 border border-warning/20 transition-all cursor-pointer disabled:opacity-50"
+            title="Simulate meaningful policy changes to test AI summary and email alert immediately"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Simulate Drift</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Secondary Actions: View Details & Pause/Resume */}
+      <div className="flex items-center gap-2 pt-1 border-t border-border/60">
         <Link
           to={`/policy/${policy.policyId}/details`}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 transition-colors"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-card border border-border text-text-primary text-[11px] font-semibold hover:bg-card-hover transition-colors"
         >
           View Details
           <ArrowRight className="w-3.5 h-3.5" />
@@ -166,7 +220,7 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
         <button
           type="button"
           onClick={() => onToggleStatus?.(policy.policyId)}
-          className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold transition-colors cursor-pointer ${
             policy.status === 'paused'
               ? 'bg-primary/10 text-primary hover:bg-primary/20'
               : 'bg-page-bg border border-border text-text-secondary hover:text-warning hover:border-warning/30'
@@ -174,12 +228,12 @@ const PolicyMonitorCard = ({ policy, onToggleStatus, onChangeFrequency }) => {
         >
           {policy.status === 'paused' ? (
             <>
-              <Play className="w-3.5 h-3.5" />
+              <Play className="w-3 h-3" />
               Resume
             </>
           ) : (
             <>
-              <Pause className="w-3.5 h-3.5" />
+              <Pause className="w-3 h-3" />
               Pause
             </>
           )}

@@ -13,6 +13,7 @@ import {
   User,
   CheckCircle2,
   Sliders,
+  AlertCircle,
 } from 'lucide-react';
 import {
   UrlInputTab,
@@ -20,12 +21,12 @@ import {
   AppSearchTab,
   AnalysisProgressModal,
 } from '../components/analysis';
-import { MOCK_POLICIES } from '../data/mockPolicies';
+import { analyzePolicy, uploadPolicyPdf, getPolicies } from '../services/api';
 
 const TABS = [
   { id: 'url', label: 'Paste URL', icon: Globe, description: 'Analyze any live privacy policy webpage' },
   { id: 'pdf', label: 'Upload PDF', icon: FileText, description: 'Upload policy document up to 15MB' },
-  { id: 'search', label: 'Search App / Site', icon: Search, description: 'Select from pre-indexed services' },
+  { id: 'search', label: 'Search App / Site', icon: Search, description: 'Select from popular web services' },
 ];
 
 const PERSONAS = [
@@ -41,14 +42,33 @@ const AnalyzePolicy = () => {
   const { isAuthenticated } = useAuth();
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState('url');
-  const [url, setUrl] = useState('https://www.whatsapp.com/legal/privacy-policy');
+  const [url, setUrl] = useState('');
   const [file, setFile] = useState(null);
   const [selectedApp, setSelectedApp] = useState(null);
   const [persona, setPersona] = useState('student');
   const [enableMonitoring, setEnableMonitoring] = useState(true);
   const [error, setError] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analyzedPolicyName, setAnalyzedPolicyName] = useState('WhatsApp');
+  const [isDone, setIsDone] = useState(false);
+  const [analyzedPolicyName, setAnalyzedPolicyName] = useState('Target Policy');
+  const [recentPolicies, setRecentPolicies] = useState([]);
+  const [createdPolicyId, setCreatedPolicyId] = useState(null);
+  const [unsupportedDoc, setUnsupportedDoc] = useState(null);
+
+  useEffect(() => {
+    // Fetch user's existing analyzed policies from live database
+    const loadRecent = async () => {
+      try {
+        const res = await getPolicies();
+        if (res?.data?.policies) {
+          setRecentPolicies(res.data.policies);
+        }
+      } catch (e) {
+        // Not logged in or empty
+      }
+    };
+    if (isAuthenticated) loadRecent();
+  }, [isAuthenticated]);
 
   useEffect(() => {
     const queryUrl = searchParams.get('url');
@@ -75,53 +95,47 @@ const AnalyzePolicy = () => {
         }
 
         let targetName = 'Web Policy';
-        if (queryUrl.includes('spotify')) targetName = 'Spotify';
-        else if (queryUrl.includes('instagram')) targetName = 'Instagram';
-        else if (queryUrl.includes('openai') || queryUrl.includes('chatgpt')) targetName = 'OpenAI ChatGPT';
-        else if (queryUrl.includes('tiktok')) targetName = 'TikTok';
-        else if (queryUrl.includes('netflix')) targetName = 'Netflix';
-        else if (queryUrl.includes('whatsapp')) targetName = 'WhatsApp';
-        else {
-          try {
-            targetName = new URL(queryUrl).hostname.replace(/^www\./, '');
-          } catch (e) {
-            targetName = 'Target Policy';
-          }
+        try {
+          targetName = new URL(queryUrl).hostname.replace(/^www\./, '');
+        } catch (e) {
+          targetName = 'Target Policy';
         }
         setAnalyzedPolicyName(targetName);
-        setIsAnalyzing(true);
+        handleStartAnalysis(null, queryUrl, queryPersona || persona);
       }
     }
   }, [searchParams, isAuthenticated, navigate]);
 
-  const handleStartAnalysis = (e) => {
+  const handleStartAnalysis = async (e, overrideUrl = null, overridePersona = null) => {
     if (e) e.preventDefault();
+    setError('');
+
+    const activeUrl = overrideUrl || url;
+    const activePer = overridePersona || persona;
 
     if (!isAuthenticated) {
       navigate(
-        `/login?url=${encodeURIComponent(url)}&persona=${encodeURIComponent(persona)}&autoAnalyze=true&open=true`
+        `/login?url=${encodeURIComponent(activeUrl)}&persona=${encodeURIComponent(activePer)}&autoAnalyze=true&open=true`
       );
       return;
     }
 
-    let targetName = 'WhatsApp';
+    let targetName = 'Target Policy';
 
     if (activeTab === 'url') {
-      if (!url.trim()) {
+      if (!activeUrl || !activeUrl.trim()) {
         setError('Please enter a valid webpage URL.');
         return;
       }
-      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      if (!activeUrl.startsWith('http://') && !activeUrl.startsWith('https://')) {
         setError('Please enter a URL starting with https:// or http://');
         return;
       }
-      // Infer policy name from URL
-      if (url.includes('spotify')) targetName = 'Spotify';
-      else if (url.includes('instagram')) targetName = 'Instagram';
-      else if (url.includes('openai') || url.includes('chatgpt')) targetName = 'OpenAI ChatGPT';
-      else if (url.includes('tiktok')) targetName = 'TikTok';
-      else if (url.includes('netflix')) targetName = 'Netflix';
-      else targetName = 'WhatsApp';
+      try {
+        targetName = new URL(activeUrl).hostname.replace(/^www\./, '');
+      } catch (err) {
+        targetName = 'Target Webpage';
+      }
     } else if (activeTab === 'pdf') {
       if (!file) {
         setError('Please select or drop a PDF document to analyze.');
@@ -137,20 +151,68 @@ const AnalyzePolicy = () => {
     }
 
     setAnalyzedPolicyName(targetName);
-    setError('');
+    setUnsupportedDoc(null);
     setIsAnalyzing(true);
+    setIsDone(false);
+
+    try {
+      let res;
+      if (activeTab === 'pdf') {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('role', activePer);
+        res = await uploadPolicyPdf(formData);
+      } else {
+        const targetUrl = activeTab === 'search' ? selectedApp.url : activeUrl;
+        res = await analyzePolicy({
+          url: targetUrl,
+          role: activePer,
+          enableMonitoring,
+        });
+      }
+
+      if (res?.data?.isUnsupportedDocument || res?.data?.privacyAnalysisApplicable === false) {
+        setIsAnalyzing(false);
+        setIsDone(false);
+        setCreatedPolicyId(null);
+        setUnsupportedDoc({
+          title: res.data?.policy?.title || targetName,
+          documentType: res.data?.documentType || 'GENERAL_DOCUMENT',
+          documentTypeLabel: res.data?.documentTypeLabel || 'General / Educational Document',
+          analysisScope: res.data?.analysisScope || 'Not Applicable',
+          message:
+            res.data?.message ||
+            'This document does not appear to be a Privacy Policy or Terms of Service document. Please upload a valid privacy policy to perform privacy risk analysis.',
+        });
+        return;
+      }
+
+      const policyId = res?.data?.policy?.id || res?.data?.policyId;
+      if (policyId) {
+        setCreatedPolicyId(policyId);
+      }
+      setIsDone(true);
+    } catch (err) {
+      console.error('Analysis error:', err);
+      setIsAnalyzing(false);
+      setIsDone(false);
+      const isTimeout = err?.code === 'ECONNABORTED' || err?.message?.toLowerCase().includes('timeout');
+      setError(
+        isTimeout
+          ? 'The AI analysis took longer than expected (120s timeout). Please retry or paste the policy text directly.'
+          : err?.response?.data?.message || err?.message || 'Error executing policy intelligence analysis.'
+      );
+    }
   };
 
   const handleAnalysisComplete = () => {
     setIsAnalyzing(false);
-    // Navigate to Policy Summary for WhatsApp (or matched id)
-    const policyId =
-      analyzedPolicyName.toLowerCase().includes('spotify')
-        ? 'spotify'
-        : analyzedPolicyName.toLowerCase().includes('instagram')
-        ? 'instagram'
-        : 'whatsapp';
-    navigate(`/policy/${policyId}/summary`);
+    setIsDone(false);
+    if (createdPolicyId) {
+      navigate(`/policy/${createdPolicyId}/summary?persona=${encodeURIComponent(persona)}`);
+    } else {
+      navigate('/dashboard');
+    }
   };
 
   return (
@@ -168,6 +230,35 @@ const AnalyzePolicy = () => {
           PrivyLens AI unpacks clauses, identifies red flags, and calculates a trust score in seconds.
         </p>
       </div>
+
+      {/* Unsupported Document Gate Notice */}
+      {unsupportedDoc && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-5 sm:p-6 space-y-3 animate-fade-in">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-600 dark:text-amber-400">
+                Privacy Policy Analysis: Not Applicable
+              </span>
+              <h3 className="text-base font-bold text-text-primary mt-2">
+                {unsupportedDoc.title}
+              </h3>
+              <p className="text-xs font-semibold text-text-secondary mt-0.5">
+                Document Type: {unsupportedDoc.documentTypeLabel}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnsupportedDoc(null)}
+              className="text-xs font-semibold text-text-tertiary hover:text-text-primary cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+          <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
+            {unsupportedDoc.message}
+          </p>
+        </div>
+      )}
 
       {/* Main Analysis Card */}
       <div className="bg-card rounded-2xl border border-border shadow-sm p-6 md:p-8 space-y-6">
@@ -299,44 +390,53 @@ const AnalyzePolicy = () => {
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-text-tertiary" />
             <h3 className="text-xs font-bold text-text-tertiary uppercase tracking-wider">
-              Recently Analyzed by PrivyLens Community
+              Recently Audited Policies
             </h3>
           </div>
-          <span className="text-xs text-text-tertiary">Verified Models</span>
+          <span className="text-xs text-text-tertiary">Real-Time Intelligence</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-          {MOCK_POLICIES.slice(0, 4).map((item) => (
-            <div
-              key={item.id}
-              onClick={() => {
-                setUrl(item.url);
-                setAnalyzedPolicyName(item.name);
-                setActiveTab('url');
-              }}
-              className="p-3 rounded-xl border border-border bg-page-bg/50 hover:bg-card hover:border-primary/40 transition-all cursor-pointer flex items-center justify-between group"
-            >
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
-                  <Shield className="w-3.5 h-3.5" />
+        {recentPolicies.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+            {recentPolicies.slice(0, 4).map((item) => (
+              <div
+                key={item.id}
+                onClick={() => {
+                  navigate(`/policy/${item.id}/summary`);
+                }}
+                className="p-3 rounded-xl border border-border bg-page-bg/50 hover:bg-card hover:border-primary/40 transition-all cursor-pointer flex items-center justify-between group"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
+                    <Shield className="w-3.5 h-3.5" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-text-primary group-hover:text-primary transition-colors truncate max-w-[120px]">
+                      {item.title}
+                    </p>
+                    <p className="text-[10px] text-text-tertiary">
+                      {item.overall_score !== undefined ? `${parseFloat(item.overall_score).toFixed(1)}/10 Score` : 'Audited'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs font-bold text-text-primary group-hover:text-primary transition-colors">
-                    {item.name}
-                  </p>
-                  <p className="text-[10px] text-text-tertiary">{item.trustScore}/10 Score</p>
-                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-text-tertiary group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-text-tertiary group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="py-6 text-center border border-dashed border-border rounded-xl">
+            <p className="text-xs text-text-tertiary">
+              No policies analyzed in this session yet. Enter a website URL or drop a PDF above to run your first real-time audit.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Real-Time Multi-Step Progress Modal (Phase 7) */}
       <AnalysisProgressModal
         isOpen={isAnalyzing}
         policyName={analyzedPolicyName}
+        isDone={isDone}
         onComplete={handleAnalysisComplete}
       />
     </div>

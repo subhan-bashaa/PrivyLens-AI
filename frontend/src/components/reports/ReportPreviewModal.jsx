@@ -8,7 +8,7 @@ import {
   AlertTriangle,
   Award,
 } from 'lucide-react';
-import { generateReportFileContent } from '../../data/mockReports';
+import { generateReportFileContent } from '../../utils/reportTemplates';
 
 const ReportPreviewModal = ({ report, isOpen, onClose }) => {
   useEffect(() => {
@@ -165,25 +165,89 @@ const ReportPreviewModal = ({ report, isOpen, onClose }) => {
           {/* 2. Key Findings & Legal Risk Flags */}
           <div className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-text-tertiary">
-              2. Key Audit Findings ({report.keyFindings.length})
+              2. Key Audit Findings ({(report.keyFindings || []).length})
             </h3>
             <div className="space-y-2">
-              {report.keyFindings.map((finding, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-start gap-3 p-3 rounded-xl bg-background border border-border text-xs text-text-secondary"
-                >
-                  <AlertTriangle className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
-                  <span className="leading-relaxed">{finding}</span>
-                </div>
-              ))}
+              {(report.keyFindings || []).length > 0 ? (
+                report.keyFindings.map((finding, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start gap-3 p-3 rounded-xl bg-background border border-border text-xs text-text-secondary"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
+                    <span className="leading-relaxed">{finding}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-xs text-text-tertiary">No red flags recorded.</p>
+              )}
             </div>
           </div>
 
-          {/* 3. Statutory Compliance Certification Block */}
+          {/* 3. Category-Wise Findings (when available) */}
+          {report.pillars && Object.keys(report.pillars).length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-tertiary">
+                3. Category-Wise Findings
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {Object.entries(report.pillars).map(([key, val]) => {
+                  if (!val) return null;
+                  const text = typeof val === 'string' ? val : Array.isArray(val) ? val.join(', ') : val.summary || '';
+                  if (!text) return null;
+                  return (
+                    <div key={key} className="bg-background p-3 rounded-xl border border-border space-y-1">
+                      <div className="text-[11px] font-bold text-text-primary capitalize">
+                        {key.replace(/([A-Z])/g, ' $1').trim()}
+                      </div>
+                      <p className="text-xs text-text-secondary leading-relaxed">{text}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 4. Evidence & Recommendations (when available) */}
+          {((report.evidence || []).length > 0 || (report.recommendations || []).length > 0) && (
+            <div className="space-y-3">
+              {(report.evidence || []).length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-text-tertiary">
+                    4. Verifiable Policy Evidence ({report.evidence.length})
+                  </h3>
+                  <div className="space-y-1.5">
+                    {report.evidence.slice(0, 5).map((ev, idx) => (
+                      <div key={idx} className="bg-background p-3 rounded-xl border border-border text-xs text-text-secondary">
+                        <span className="font-bold text-text-primary">{ev.category || 'Clause'}: </span>
+                        <span className="italic">"{ev.quote || ev.text || ev.context}"</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(report.recommendations || []).length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-text-tertiary">
+                    Recommendations
+                  </h3>
+                  <ul className="space-y-1.5">
+                    {report.recommendations.map((rec, idx) => (
+                      <li key={idx} className="bg-background p-2.5 rounded-xl border border-border text-xs text-text-secondary">
+                        • {rec}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 5. Statutory Compliance Checkpoints */}
           <div className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-text-tertiary">
-              3. Regulatory Compliance Checkpoints
+              Audit Metadata & Checkpoints
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {report.complianceBadges?.map((badge, idx) => (

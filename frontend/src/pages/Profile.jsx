@@ -1,6 +1,8 @@
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { getUserStats } from '../services/api';
 import {
   ProfileHeader,
   UserStatsOverview,
@@ -10,16 +12,48 @@ import {
 
 const Profile = () => {
   const { user, updateUser } = useAuth();
+  const [stats, setStats] = useState(null);
 
-  const handleUpdatePersona = (personaData) => {
-    updateUser({
+  useEffect(() => {
+    const fetchStats = async () => {
+      try {
+        const res = await getUserStats();
+        if (res?.data?.stats) {
+          setStats(res.data.stats);
+        }
+      } catch {
+        setStats({
+          totalPolicies: 0,
+          monitoredPolicies: 0,
+          unreadAlerts: 0,
+          averageScore: 0.0,
+        });
+      }
+    };
+    fetchStats();
+  }, []);
+
+  const handleUpdatePersona = async (personaData) => {
+    await updateUser({
+      role: personaData.persona,
       persona: personaData.persona,
-      privacyFlags: personaData.privacyFlags,
+      privacyPreference: {
+        ...(user?.privacyPreference || {}),
+        privacyFlags: personaData.privacyFlags,
+      },
     });
   };
 
-  const handleUpdateProfile = (formData) => {
-    updateUser(formData);
+  const handleUpdateProfile = async (formData) => {
+    await updateUser({
+      name: formData.name,
+      privacyPreference: {
+        ...(user?.privacyPreference || {}),
+        organization: formData.organization,
+        location: formData.location,
+        bio: formData.bio,
+      },
+    });
   };
 
   const handleChangeAvatar = () => {
@@ -50,11 +84,12 @@ const Profile = () => {
       <ProfileHeader user={user} onAvatarClick={handleChangeAvatar} />
 
       {/* 2. User Stats Overview */}
-      <UserStatsOverview user={user} />
+      <UserStatsOverview user={user} stats={stats} />
 
       {/* 3. Privacy Persona & Sensitivity Customizer */}
       <PrivacyPersonaCard
-        initialPersona={user?.persona || 'balanced'}
+        initialPersona={user?.role || user?.persona || 'balanced'}
+        initialFlags={user?.privacyPreference?.privacyFlags}
         onSavePersona={handleUpdatePersona}
       />
 

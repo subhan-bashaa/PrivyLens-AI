@@ -44,13 +44,13 @@ const TrustRecommendationCard = ({ policy }) => {
       <div className="absolute -bottom-10 -left-10 w-60 h-60 bg-secondary/5 rounded-full blur-2xl pointer-events-none" />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center relative z-10">
-        {/* Left Column: Overall Trust Score Gauge */}
+        {/* Left Column: Overall Risk Score Gauge */}
         <div className="lg:col-span-4 flex flex-col items-center justify-center p-4 rounded-xl bg-page-bg/60 border border-border/80 text-center">
           <span className="text-[11px] font-bold text-text-tertiary uppercase tracking-wider mb-2">
-            Overall Privacy Trust Score
+            Overall Privacy Risk Score
           </span>
 
-          <ScoreGauge score={policy.trustScore} maxScore={10} size="md" />
+          <ScoreGauge score={policy.trustScore} maxScore={10} size="md" label="Risk Score" />
 
           {/* Risk Level Badge */}
           <div className="mt-3 flex items-center gap-2">
@@ -104,18 +104,22 @@ const TrustRecommendationCard = ({ policy }) => {
 
           {/* Synthesis Points */}
           <div className="space-y-2 text-xs sm:text-sm text-text-secondary leading-relaxed">
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-              <span>
-                <strong>Data Processing Purpose:</strong> Service requires personal identifiers to provide core communication and authentication functions.
-              </span>
-            </div>
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-              <span>
-                <strong>Third-Party Scope:</strong> Interaction telemetry is shared across affiliated entities for analytics and targeted advertising ecosystems.
-              </span>
-            </div>
+            {recommendation.purpose && (
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                <span>
+                  <strong>Data Processing Purpose:</strong> {recommendation.purpose}
+                </span>
+              </div>
+            )}
+            {recommendation.thirdPartyScope && (
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                <span>
+                  <strong>Third-Party Scope:</strong> {recommendation.thirdPartyScope}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Action Row */}

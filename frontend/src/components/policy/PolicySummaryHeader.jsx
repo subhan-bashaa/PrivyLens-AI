@@ -81,7 +81,7 @@ const PolicySummaryHeader = ({ policy, persona = 'General' }) => {
             </div>
 
             <p className="text-sm text-text-secondary">
-              Official Privacy Policy & Terms of Service Assessment
+              Official {policy.name} Assessment
             </p>
 
             {/* Micro Metadata */}
@@ -96,7 +96,9 @@ const PolicySummaryHeader = ({ policy, persona = 'General' }) => {
               </span>
               <span className="flex items-center gap-1.5 text-emerald-600 font-medium">
                 <Shield className="w-3.5 h-3.5" />
-                100% Clauses Extracted
+                {Array.isArray(policy.evidenceRecords) && policy.evidenceRecords.length > 0
+                  ? `${policy.evidenceRecords.length} Evidence Clauses Extracted`
+                  : 'Clause Extraction: Summary Only'}
               </span>
             </div>
           </div>

@@ -129,6 +129,25 @@ const ClauseCard = ({ clause, index }) => {
           </p>
         </div>
 
+        {/* Legal & Framework References */}
+        {Array.isArray(clause.legalReferences) && clause.legalReferences.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap mb-3">
+            <span className="text-[10px] font-bold text-text-tertiary uppercase tracking-wider">
+              References:
+            </span>
+            {clause.legalReferences.map((ref, idx) => (
+              <span
+                key={`${ref.document}-${ref.section}-${idx}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-card border border-border text-text-secondary"
+                title={ref.topic}
+              >
+                <span className="text-primary font-bold">{ref.kind}:</span>
+                {ref.document} ({ref.section})
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Compliance Tags */}
         {clause.complianceStandards && (
           <div className="flex items-center gap-3 mb-3">
@@ -174,9 +193,15 @@ const ClauseCard = ({ clause, index }) => {
             <span className="text-[10px] font-bold uppercase tracking-wider text-text-tertiary block mb-2">
               Original Policy Text — {clause.section}
             </span>
-            <blockquote className="text-xs text-text-secondary italic leading-relaxed border-l-2 border-primary/30 pl-3">
-              &ldquo;{clause.originalText}&rdquo;
-            </blockquote>
+            {clause.originalText && clause.originalText.trim() ? (
+              <blockquote className="text-xs text-text-secondary italic leading-relaxed border-l-2 border-primary/30 pl-3">
+                &ldquo;{clause.originalText}&rdquo;
+              </blockquote>
+            ) : (
+              <p className="text-xs text-text-tertiary italic">
+                Original clause unavailable
+              </p>
+            )}
           </div>
         )}
       </div>

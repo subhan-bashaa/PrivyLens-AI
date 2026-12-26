@@ -48,12 +48,12 @@ const KeyInsightsGrid = ({ insights = [], scores = {} }) => {
   };
 
   const categoryScores = {
-    collection: scores?.collection ?? 6.5,
-    sharing: scores?.sharing ?? 5.8,
-    tracking: scores?.tracking ?? 6.0,
-    retention: scores?.retention ?? 7.5,
-    rights: scores?.rights ?? 8.2,
-    security: scores?.security ?? 9.0,
+    collection: scores?.collection ?? null,
+    sharing: scores?.sharing ?? null,
+    tracking: scores?.tracking ?? null,
+    retention: scores?.retention ?? null,
+    rights: scores?.rights ?? null,
+    security: scores?.security ?? null,
   };
 
   return (
@@ -75,7 +75,7 @@ const KeyInsightsGrid = ({ insights = [], scores = {} }) => {
           const Icon = iconMap[insight.iconName] || Info;
           const badge = riskBadges[insight.risk] || riskBadges.medium;
           const isExpanded = expandedId === insight.id;
-          const score = categoryScores[insight.id] || 7.0;
+          const score = categoryScores[insight.id];
 
           return (
             <div

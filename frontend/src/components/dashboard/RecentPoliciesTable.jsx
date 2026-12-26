@@ -107,18 +107,22 @@ const RecentPoliciesTable = ({ policies = [] }) => {
 
                   {/* Trust Score */}
                   <td className="py-4 pr-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-text-primary text-sm">
-                        {policy.trustScore.toFixed(1)}
-                      </span>
-                      <span className="text-[10px] text-text-tertiary">/ 10</span>
-                    </div>
+                    {policy.trustScore !== null && policy.trustScore !== undefined ? (
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-text-primary text-sm">
+                          {policy.trustScore.toFixed(1)}
+                        </span>
+                        <span className="text-[10px] text-text-tertiary">/ 10</span>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-semibold text-text-tertiary">Unavailable</span>
+                    )}
                   </td>
 
                   {/* Risk Level */}
                   <td className="py-4 pr-4">
                     <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeStyle}`}>
-                      {policy.riskLevel} Risk
+                      {policy.riskLevel === 'Unavailable' ? 'Analysis unavailable' : `${policy.riskLevel} Risk`}
                     </span>
                   </td>
 

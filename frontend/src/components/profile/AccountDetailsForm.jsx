@@ -1,16 +1,30 @@
-import { useState } from 'react';
-import { User, Mail, Building, MapPin, KeyRound, Check, Save } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { User, Mail, Building, MapPin, KeyRound, Check, Save, AlertTriangle } from 'lucide-react';
 
 const AccountDetailsForm = ({ user, onUpdateUser }) => {
+  const pref = user?.privacyPreference || user?.privacy_preference || {};
   const [formData, setFormData] = useState({
     name: user?.name || '',
     email: user?.email || '',
-    organization: user?.organization || 'Personal Privacy Research',
-    location: user?.location || 'San Francisco, CA',
-    bio: user?.bio || 'Privacy researcher and conscious consumer advocating for digital sovereignty.',
+    organization: pref.organization || user?.organization || '',
+    location: pref.location || user?.location || '',
+    bio: pref.bio || user?.bio || '',
   });
 
+  useEffect(() => {
+    const p = user?.privacyPreference || user?.privacy_preference || {};
+    setFormData({
+      name: user?.name || '',
+      email: user?.email || '',
+      organization: p.organization || user?.organization || '',
+      location: p.location || user?.location || '',
+      bio: p.bio || user?.bio || '',
+    });
+  }, [user]);
+
+  const [isSaving, setIsSaving] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [resetSent, setResetSent] = useState(false);
 
   const handleChange = (e) => {
@@ -18,11 +32,20 @@ const AccountDetailsForm = ({ user, onUpdateUser }) => {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    onUpdateUser?.(formData);
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), 2500);
+    setIsSaving(true);
+    setErrorMsg('');
+    setIsSaved(false);
+    try {
+      await onUpdateUser?.(formData);
+      setIsSaved(true);
+      setTimeout(() => setIsSaved(false), 3000);
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || err.message || 'Failed to update profile.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handlePasswordReset = () => {
@@ -42,6 +65,12 @@ const AccountDetailsForm = ({ user, onUpdateUser }) => {
           </p>
         </div>
 
+        {errorMsg && (
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-danger bg-danger/10 px-3 py-1 rounded-xl border border-danger/20">
+            <AlertTriangle className="w-3.5 h-3.5" />
+            {errorMsg}
+          </span>
+        )}
         {isSaved && (
           <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-500 bg-emerald-500/10 px-3 py-1 rounded-xl border border-emerald-500/20 animate-fade-in">
             <Check className="w-3.5 h-3.5" />

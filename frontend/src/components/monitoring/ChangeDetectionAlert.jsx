@@ -59,34 +59,38 @@ const ChangeDetectionAlert = ({ change }) => {
           </p>
 
           {/* Affected Sections */}
-          <div className="flex items-center gap-2 flex-wrap mb-3">
-            <span className="text-[10px] font-bold text-text-tertiary uppercase tracking-wider">
-              Affected:
-            </span>
-            {change.affectedSections.map((section, idx) => (
-              <span
-                key={idx}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-card border border-border text-text-secondary"
-              >
-                <FileText className="w-2.5 h-2.5" />
-                {section}
+          {Array.isArray(change.affectedSections) && change.affectedSections.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap mb-3">
+              <span className="text-[10px] font-bold text-text-tertiary uppercase tracking-wider">
+                Affected:
               </span>
-            ))}
-          </div>
+              {change.affectedSections.map((section, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-card border border-border text-text-secondary"
+                >
+                  <FileText className="w-2.5 h-2.5" />
+                  {section}
+                </span>
+              ))}
+            </div>
+          )}
 
           {/* Impact + Action */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-danger/15">
             <p className="text-[11px] text-text-secondary">
-              <span className="font-bold text-danger">Impact:</span>{' '}
-              {change.impactSummary}
+              <span className="font-bold text-danger">Status:</span>{' '}
+              {change.impactSummary || 'Significant privacy provisions altered. Review recommended.'}
             </p>
-            <Link
-              to={`/policy/${change.policyId}/details`}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-danger text-white text-xs font-bold hover:bg-danger-dark transition-colors shrink-0"
-            >
-              View Changes
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            {change.policyId && (
+              <Link
+                to={`/policy/${change.policyId}/compare`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-danger text-white text-xs font-bold hover:bg-danger-dark transition-colors shrink-0"
+              >
+                Compare Versions
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
           </div>
         </div>
       </div>

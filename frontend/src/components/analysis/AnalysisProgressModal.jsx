@@ -12,35 +12,43 @@ const STEPS = [
 
 const AnalysisProgressModal = ({
   isOpen,
-  policyName = 'WhatsApp',
+  policyName = 'Target Policy',
+  isDone = false,
   onComplete,
 }) => {
   const [currentStep, setCurrentStep] = useState(1);
-  const [progress, setProgress] = useState(10);
+  const [progress, setProgress] = useState(15);
 
   useEffect(() => {
     if (!isOpen) {
       setCurrentStep(1);
-      setProgress(10);
+      setProgress(15);
       return;
     }
 
-    // Progression timer sequence
+    // Progression timer sequence while waiting for the AI backend
     const timers = [
-      setTimeout(() => { setCurrentStep(2); setProgress(30); }, 800),
-      setTimeout(() => { setCurrentStep(3); setProgress(55); }, 1800),
-      setTimeout(() => { setCurrentStep(4); setProgress(78); }, 2800),
-      setTimeout(() => { setCurrentStep(5); setProgress(95); }, 3800),
-      setTimeout(() => {
-        setProgress(100);
-        setTimeout(() => {
-          if (onComplete) onComplete();
-        }, 500);
-      }, 4600),
+      setTimeout(() => { setCurrentStep(2); setProgress(35); }, 1500),
+      setTimeout(() => { setCurrentStep(3); setProgress(60); }, 3500),
+      setTimeout(() => { setCurrentStep(4); setProgress(82); }, 6500),
+      setTimeout(() => { setProgress(90); }, 10000),
+      setTimeout(() => { setProgress(94); }, 14000),
     ];
 
     return () => timers.forEach(clearTimeout);
-  }, [isOpen, onComplete]);
+  }, [isOpen]);
+
+  // When backend analysis finishes, trigger completion
+  useEffect(() => {
+    if (isDone && isOpen) {
+      setCurrentStep(5);
+      setProgress(100);
+      const doneTimer = setTimeout(() => {
+        if (onComplete) onComplete();
+      }, 700);
+      return () => clearTimeout(doneTimer);
+    }
+  }, [isDone, isOpen, onComplete]);
 
   return (
     <Modal isOpen={isOpen} size="md">

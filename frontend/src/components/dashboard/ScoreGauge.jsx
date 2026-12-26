@@ -1,19 +1,20 @@
 import { useMemo } from 'react';
 
 const ScoreGauge = ({
-  score = 7.2,
+  score = 0,
   maxScore = 10,
   size = 'md',
   showLabel = true,
-  label = 'Trust Score',
+  label = 'Risk Score',
 }) => {
-  // Normalize score between 0 and 10
-  const normalized = Math.min(Math.max(score, 0), maxScore);
+  // Normalize Risk Score between 0 and 10 (Lower = fewer privacy concerns)
+  const numericScore = typeof score === 'number' ? score : parseFloat(score) || 0;
+  const normalized = Math.min(Math.max(numericScore, 0), maxScore);
   const percentage = (normalized / maxScore) * 100;
 
-  // Determine color scheme based on score
+  // Determine color scheme based on Risk Score (aligned with backend riskAssessmentService.js)
   const colorScheme = useMemo(() => {
-    if (normalized >= 8.0) {
+    if (normalized <= 3.0) {
       return {
         stroke: '#22C55E',
         gradientStart: '#22C55E',
@@ -21,10 +22,10 @@ const ScoreGauge = ({
         bg: 'text-success',
         badgeBg: 'bg-success-light',
         badgeText: 'text-success-dark',
-        rating: 'Strong Protection',
+        rating: 'Low Privacy Risk',
       };
     }
-    if (normalized >= 5.0) {
+    if (normalized <= 6.0) {
       return {
         stroke: '#F59E0B',
         gradientStart: '#F59E0B',
@@ -32,7 +33,7 @@ const ScoreGauge = ({
         bg: 'text-warning',
         badgeBg: 'bg-warning-light',
         badgeText: 'text-warning-dark',
-        rating: 'Medium Risk',
+        rating: 'Moderate Risk',
       };
     }
     return {
@@ -42,7 +43,7 @@ const ScoreGauge = ({
       bg: 'text-danger',
       badgeBg: 'bg-danger-light',
       badgeText: 'text-danger-dark',
-      rating: 'High Privacy Risk',
+      rating: normalized > 8.0 ? 'Very High Risk' : 'High Privacy Risk',
     };
   }, [normalized]);
 

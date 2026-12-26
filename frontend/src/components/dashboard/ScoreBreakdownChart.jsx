@@ -2,12 +2,12 @@ import { BarChart3, TrendingUp } from 'lucide-react';
 
 const ScoreBreakdownChart = ({ scores = {} }) => {
   const categories = [
-    { key: 'collection', label: 'Data Collection', score: scores.collection ?? 6.5, avg: 5.8 },
-    { key: 'sharing', label: 'Data Sharing', score: scores.sharing ?? 5.8, avg: 5.2 },
-    { key: 'tracking', label: 'Cookies & Tracking', score: scores.tracking ?? 6.0, avg: 5.4 },
-    { key: 'retention', label: 'Data Retention', score: scores.retention ?? 7.5, avg: 6.8 },
-    { key: 'rights', label: 'User Rights', score: scores.rights ?? 8.2, avg: 7.0 },
-    { key: 'security', label: 'Security & Encryption', score: scores.security ?? 9.0, avg: 8.1 },
+    { key: 'collection', label: 'Data Collection', score: scores.collection ?? null, avg: 5.8 },
+    { key: 'sharing', label: 'Data Sharing', score: scores.sharing ?? null, avg: 5.2 },
+    { key: 'tracking', label: 'Cookies & Tracking', score: scores.tracking ?? null, avg: 5.4 },
+    { key: 'retention', label: 'Data Retention', score: scores.retention ?? null, avg: 6.8 },
+    { key: 'rights', label: 'User Rights', score: scores.rights ?? null, avg: 7.0 },
+    { key: 'security', label: 'Security & Encryption', score: scores.security ?? null, avg: 8.1 },
   ];
 
   return (
@@ -36,12 +36,14 @@ const ScoreBreakdownChart = ({ scores = {} }) => {
 
       <div className="space-y-4">
         {categories.map((item) => {
-          const scoreColor =
-            item.score >= 8
-              ? 'bg-success'
-              : item.score >= 5
-              ? 'bg-warning'
-              : 'bg-danger';
+          const hasScore = typeof item.score === 'number' && !Number.isNaN(item.score);
+          const scoreColor = !hasScore
+            ? 'bg-border'
+            : item.score <= 3.0
+            ? 'bg-success'
+            : item.score <= 6.0
+            ? 'bg-warning'
+            : 'bg-danger';
 
           return (
             <div key={item.key} className="space-y-1.5">
@@ -52,7 +54,7 @@ const ScoreBreakdownChart = ({ scores = {} }) => {
                     Industry avg: {item.avg.toFixed(1)}
                   </span>
                   <span className="font-bold text-text-primary bg-page-bg px-2 py-0.5 rounded border border-border">
-                    {item.score.toFixed(1)} / 10
+                    {hasScore ? `${item.score.toFixed(1)} / 10` : 'N/A'}
                   </span>
                 </div>
               </div>
@@ -68,7 +70,7 @@ const ScoreBreakdownChart = ({ scores = {} }) => {
                 {/* Score bar */}
                 <div
                   className={`h-full rounded-full transition-all duration-700 ease-out ${scoreColor}`}
-                  style={{ width: `${item.score * 10}%` }}
+                  style={{ width: `${hasScore ? item.score * 10 : 0}%` }}
                 />
               </div>
             </div>
