@@ -247,23 +247,36 @@ document.addEventListener('DOMContentLoaded', async () => {
           ? (typeof redFlagsList[0] === 'string' ? redFlagsList[0] : redFlagsList[0].title || redFlagsList[0].description)
           : null;
 
+        const escapeHtml = (str) =>
+          String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
+        const trunc = (str) => {
+          const s = String(str ?? '');
+          return escapeHtml(s.length > 80 ? s.substring(0, 80) + '...' : s);
+        };
+
         simpleHighlights.innerHTML = `
           <div class="highlight-row">
             <span class="highlight-badge">📦 Data:</span>
-            <span>${dataCol.length > 80 ? dataCol.substring(0, 80) + '...' : dataCol}</span>
+            <span>${trunc(dataCol)}</span>
           </div>
           <div class="highlight-row">
             <span class="highlight-badge">🔄 Sharing:</span>
-            <span>${dataShare.length > 80 ? dataShare.substring(0, 80) + '...' : dataShare}</span>
+            <span>${trunc(dataShare)}</span>
           </div>
           <div class="highlight-row">
             <span class="highlight-badge">⏳ Retention:</span>
-            <span>${dataRet.length > 80 ? dataRet.substring(0, 80) + '...' : dataRet}</span>
+            <span>${trunc(dataRet)}</span>
           </div>
           ${topConcern ? `
             <div class="highlight-row">
               <span class="highlight-badge" style="color: #EF4444;">⚠️ Concern:</span>
-              <span>${topConcern.length > 80 ? topConcern.substring(0, 80) + '...' : topConcern}</span>
+              <span>${trunc(topConcern)}</span>
             </div>
           ` : ''}
         `;

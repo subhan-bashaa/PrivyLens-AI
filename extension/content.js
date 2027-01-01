@@ -805,8 +805,16 @@
       bullets.push('Evidence quotes & citations extracted directly from text');
     }
 
+    const escapeHtml = (str) =>
+      String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     const bulletsHtml = bullets
-      .map((b) => `<li><span class="bullet-dot"></span><span>${b}</span></li>`)
+      .map((b) => `<li><span class="bullet-dot"></span><span>${escapeHtml(b)}</span></li>`)
       .join('');
 
     const container = document.createElement('div');
@@ -820,11 +828,11 @@
         <button class="close-btn" id="pl-close-btn">&times;</button>
       </div>
 
-      <div class="domain-tag">🌐 ${currentHost}</div>
-      <div class="title">${titleText}</div>
-      <div class="desc" id="pl-desc-text">${descText}</div>
+      <div class="domain-tag">🌐 ${escapeHtml(currentHost)}</div>
+      <div class="title">${escapeHtml(titleText)}</div>
+      <div class="desc" id="pl-desc-text">${escapeHtml(descText)}</div>
 
-      <div class="${pillClass}">${pillText}</div>
+      <div class="${pillClass}">${escapeHtml(pillText)}</div>
 
       <ul class="bullet-list">
         ${bulletsHtml}
